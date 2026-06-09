@@ -10,7 +10,13 @@
  * - Exports the browser globals as Headers/Request/Response.
  */
 
-export { Headers, Request, Response } from './fetch-globals.web.ts';
+export { Request } from './fetch-globals.web.ts';
+export {
+  NodeHeaders as Headers,
+  NodeResponse as Response,
+} from './node-fetch-compat.web.ts';
+
+import { NodeResponse } from './node-fetch-compat.web.ts';
 
 export class FetchError extends Error {
   type: string;
@@ -52,16 +58,18 @@ function rewriteUrl(url: string): string {
   return url;
 }
 
-function nodeFetch(
+async function nodeFetch(
   input: string | Request,
   init?: RequestInit
-): Promise<Response> {
+): Promise<NodeResponse> {
   const url = typeof input === 'string' ? input : input.url;
   const rewritten = rewriteUrl(url);
   const requestInput: RequestInfo = typeof input === 'string'
     ? rewritten
-    : new Request(rewritten, input);
-  return fetch(requestInput, init);
+    : new Request(rewritten, init ? undefined : input);
+  const browserResponse = await fetch(requestInput, init);
+  // Wrap so callers get node-fetch's headers.raw() / .buffer() / Node body.
+  return NodeResponse.fromBrowser(browserResponse);
 }
 
 export default nodeFetch;

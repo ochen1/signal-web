@@ -252,7 +252,8 @@ export class BackupsService {
           ({ installerError } = error);
         } else {
           log.error(
-            'backups.downloadAndImport: unknown error, prompting user to retry'
+            'backups.downloadAndImport: unknown error, prompting user to retry',
+            Errors.toLogFormat(error)
           );
           installerError = InstallScreenBackupError.Retriable;
         }

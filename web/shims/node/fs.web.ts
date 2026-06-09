@@ -64,21 +64,53 @@ export const readlinkSync = stub('readlinkSync');
 export const realpathSync = stub('realpathSync');
 export const mkdtempSync = stub('mkdtempSync');
 
-// ---- async APIs (callback form is rarely used; bridge the promise form) ----
+// ---- async APIs ----
+// These ARE the `node:fs/promises` named exports (the rolldown alias points
+// both 'fs' and 'fs/promises' here), so they must be bridged, not stubbed.
 
-export const readFile = stub('readFile');
-export const writeFile = stub('writeFile');
-export const unlink = stub('unlink');
-export const mkdir = stub('mkdir');
+type StatResultEarly = { size: number; isFile: boolean; mtimeMs: number } | null;
+
+export async function readFile(path: string): Promise<Uint8Array> {
+  return fs('readFile', [path]) as Promise<Uint8Array>;
+}
+export async function writeFile(
+  path: string,
+  data: Uint8Array | string
+): Promise<void> {
+  await fs('writeFile', [path, data]);
+}
+export async function unlink(path: string): Promise<void> {
+  await fs('unlink', [path]);
+}
+export async function mkdir(path: string): Promise<void> {
+  await fs('mkdir', [path]);
+}
+export async function rename(from: string, to: string): Promise<void> {
+  await fs('rename', [from, to]);
+}
+export async function rm(path: string): Promise<void> {
+  await fs('rm', [path]);
+}
+export async function stat(
+  path: string
+): Promise<{ size: number; isFile: () => boolean; isDirectory: () => boolean; mtimeMs: number }> {
+  return makeStat((await fs('stat', [path])) as StatResultEarly);
+}
+export async function access(path: string): Promise<void> {
+  const result = (await fs('stat', [path])) as StatResultEarly;
+  if (result == null) {
+    const err = new Error('ENOENT') as NodeJS.ErrnoException;
+    err.code = 'ENOENT';
+    throw err;
+  }
+}
+
 export const readdir = stub('readdir');
-export const stat = stub('stat');
 export const lstat = stub('lstat');
-export const rename = stub('rename');
 export const copyFile = stub('copyFile');
 export const appendFile = stub('appendFile');
 export const chmod = stub('chmod');
 export const rmdir = stub('rmdir');
-export const rm = stub('rm');
 export const open = stub('open');
 export const close = stub('close');
 export const read = stub('read');
@@ -87,7 +119,6 @@ export const fstat = stub('fstat');
 export const fsync = stub('fsync');
 export const truncate = stub('truncate');
 export const ftruncate = stub('ftruncate');
-export const access = stub('access');
 export const symlink = stub('symlink');
 export const readlink = stub('readlink');
 export const realpath = stub('realpath');

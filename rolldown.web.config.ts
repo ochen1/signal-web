@@ -41,8 +41,8 @@ const NODE_BUILTINS: Array<[string | RegExp, string]> = [
   // stream
   ['stream', shim('node/stream.web.ts')],
   ['node:stream', shim('node/stream.web.ts')],
-  ['stream/promises', shim('node/stream.web.ts')],
-  ['node:stream/promises', shim('node/stream.web.ts')],
+  ['stream/promises', shim('node/stream-promises.web.ts')],
+  ['node:stream/promises', shim('node/stream-promises.web.ts')],
   ['stream/web', shim('node/stream.web.ts')],
   ['node:stream/web', shim('node/stream.web.ts')],
 

@@ -5,8 +5,9 @@
  * Browser shim for node:zlib using pako.
  */
 
-import { gzip as _gzip, ungzip, inflate as _inflate, deflate as _deflate, deflateRaw as _deflateRaw, inflateRaw as _inflateRaw } from 'pako';
+import { gzip as _gzip, ungzip, inflate as _inflate, deflate as _deflate, deflateRaw as _deflateRaw, inflateRaw as _inflateRaw, Inflate as PakoInflate, Deflate as PakoDeflate } from 'pako';
 import { Buffer } from 'buffer';
+import { Transform } from 'readable-stream';
 
 type Callback = (err: Error | null, result?: Buffer) => void;
 
@@ -50,10 +51,66 @@ export const deflateSync = wrapSync(_deflate);
 export const deflateRawSync = wrapSync(_deflateRaw);
 export const inflateRawSync = wrapSync(_inflateRaw);
 
-export const createGzip = (): never => { throw new Error('zlib shim: createGzip streams not supported'); };
-export const createGunzip = (): never => { throw new Error('zlib shim: createGunzip streams not supported'); };
-export const createDeflate = (): never => { throw new Error('zlib shim: createDeflate streams not supported'); };
-export const createInflate = (): never => { throw new Error('zlib shim: createInflate streams not supported'); };
+/**
+ * Streaming (de)compression as a Node Transform, backed by pako's
+ * incremental Inflate/Deflate. Signal's backup import pipes the downloaded
+ * archive through createGunzip().
+ */
+type PakoStreaming = {
+  push(data: Uint8Array, end?: boolean): void;
+  onData: (chunk: Uint8Array) => void;
+  onEnd: (status: number) => void;
+  err: number;
+  msg: string;
+};
+
+function makeZlibTransform(
+  factory: () => PakoStreaming,
+  windowBits?: number
+): Transform {
+  void windowBits;
+  const engine = factory();
+  const transform = new Transform({
+    transform(chunk: Uint8Array | Buffer, _enc: string, cb: (err?: Error | null) => void) {
+      try {
+        engine.push(toUint8(chunk as Buffer), false);
+        if (engine.err) {
+          cb(new Error(`zlib: ${engine.msg || 'stream error'}`));
+          return;
+        }
+        cb();
+      } catch (err) {
+        cb(err instanceof Error ? err : new Error(String(err)));
+      }
+    },
+    flush(cb: (err?: Error | null) => void) {
+      try {
+        engine.push(new Uint8Array(0), true);
+        if (engine.err) {
+          cb(new Error(`zlib: ${engine.msg || 'stream error'}`));
+          return;
+        }
+        cb();
+      } catch (err) {
+        cb(err instanceof Error ? err : new Error(String(err)));
+      }
+    },
+  });
+  engine.onData = (out: Uint8Array) => {
+    transform.push(Buffer.from(out));
+  };
+  return transform;
+}
+
+export const createGzip = (): Transform =>
+  makeZlibTransform(() => new PakoDeflate({ gzip: true }) as unknown as PakoStreaming);
+export const createGunzip = (): Transform =>
+  makeZlibTransform(() => new PakoInflate({ windowBits: 15 + 32 }) as unknown as PakoStreaming);
+export const createDeflate = (): Transform =>
+  makeZlibTransform(() => new PakoDeflate() as unknown as PakoStreaming);
+export const createInflate = (): Transform =>
+  makeZlibTransform(() => new PakoInflate() as unknown as PakoStreaming);
+export const createUnzip = createGunzip;
 
 export const constants = {
   Z_NO_FLUSH: 0,
@@ -85,6 +142,6 @@ export default {
   gzip, gunzip, inflate, deflate,
   gzipSync, gunzipSync, inflateSync, deflateSync,
   deflateRaw, inflateRaw, deflateRawSync, inflateRawSync,
-  createGzip, createGunzip, createDeflate, createInflate,
+  createGzip, createGunzip, createDeflate, createInflate, createUnzip,
   constants,
 };
