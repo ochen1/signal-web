@@ -54,6 +54,15 @@ const PKG_VERSION = (() => {
 // Ensure data dir exists
 mkdirSync(DATA_DIR, { recursive: true });
 
+// The bridge must survive stray failures from native callbacks, dropped
+// futures and background tasks — log loudly, never exit.
+process.on('unhandledRejection', reason => {
+  console.error('[server] unhandled rejection (continuing):', reason);
+});
+process.on('uncaughtException', error => {
+  console.error('[server] uncaught exception (continuing):', error);
+});
+
 // ---- MIME types --------------------------------------------------------------
 
 const MIME: Record<string, string> = {

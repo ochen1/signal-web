@@ -196,6 +196,10 @@ function buildCallbackProxy(cb: WireCallback, ctx: DecodeContext): unknown {
       const resultPromise = new Promise<unknown>((resolve, reject) => {
         ctx.pendingCallbacks.set(id, { resolve, reject });
       });
+      // If native drops the future that awaits this callback (e.g. the
+      // connection closed mid-call), the rejection would otherwise be
+      // unhandled and take down the whole bridge process.
+      resultPromise.catch(() => undefined);
 
       ctx.sendFrame(frame);
       // The browser's callback result may itself contain WireHandles

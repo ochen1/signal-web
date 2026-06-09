@@ -8,6 +8,7 @@
  */
 
 import type http from 'node:http';
+import { signalFetch } from './signalFetch.node.ts';
 
 const ALLOWED_HOST_SUFFIXES = [
   '.signal.org',
@@ -76,26 +77,24 @@ export async function handleProxyRequest(
   }
 
   try {
-    const upstream = await fetch(target, {
+    const upstream = await signalFetch(target, {
       method: req.method ?? 'GET',
       headers,
       body:
         req.method === 'GET' || req.method === 'HEAD' || body.length === 0
           ? undefined
           : body,
-      redirect: 'follow',
     });
 
     const responseHeaders: Record<string, string> = {};
-    upstream.headers.forEach((value, key) => {
+    for (const [key, value] of Object.entries(upstream.headers)) {
       if (!HOP_BY_HOP.has(key) && key !== 'content-encoding' && key !== 'content-length') {
         responseHeaders[key] = value;
       }
-    });
-    const payload = Buffer.from(await upstream.arrayBuffer());
-    responseHeaders['content-length'] = String(payload.length);
+    }
+    responseHeaders['content-length'] = String(upstream.body.length);
     res.writeHead(upstream.status, responseHeaders);
-    res.end(payload);
+    res.end(upstream.body);
   } catch (error) {
     res.writeHead(502, { 'content-type': 'text/plain' });
     res.end(

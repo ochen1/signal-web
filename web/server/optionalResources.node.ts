@@ -13,6 +13,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { readFile, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { signalFetch } from './signalFetch.node.ts';
 
 type ResourceDecl = Readonly<{
   url: string;
@@ -77,14 +78,14 @@ export async function getOptionalResource(
   }
 
   try {
-    const response = await fetch(decl.url);
-    if (!response.ok) {
+    const response = await signalFetch(new URL(decl.url));
+    if (response.status < 200 || response.status >= 300) {
       console.warn(
         `[optional-resources] ${name}: HTTP ${response.status} from CDN`
       );
       return undefined;
     }
-    const data = new Uint8Array(await response.arrayBuffer());
+    const data = new Uint8Array(response.body);
     if (!isValid(data, decl)) {
       console.warn(`[optional-resources] ${name}: digest mismatch, dropping`);
       return undefined;
