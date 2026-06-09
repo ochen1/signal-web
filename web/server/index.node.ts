@@ -33,6 +33,7 @@ import { initializeSQL, sqlCall, closeSQL } from './sql.node.ts';
 import { invokeNative, releaseHandles, handleCallbackResponse, initNative } from './native.node.ts';
 import { initIpc, handleIpcInvoke, warnSendOnce, setRemoveDbFn } from './ipc.node.ts';
 import { initFs, handleFsCall } from './fs.node.ts';
+import { initOptionalResources } from './optionalResources.node.ts';
 import { registerSession, pushToAll, sendInitialPushes } from './push.node.ts';
 import type { CallbackRequestFrame } from '../bridge/protocol.std.ts';
 
@@ -98,8 +99,17 @@ const STATIC_MOUNTS: Array<{ prefix: string; root: string }> = [
 function serveStaticFile(urlPath: string, res: http.ServerResponse): boolean {
   // Prevent directory traversal
   for (const mount of STATIC_MOUNTS) {
-    if (urlPath === mount.prefix || urlPath.startsWith(mount.prefix + '/')) {
-      const relPath = urlPath.slice(mount.prefix.length) || '/index.html';
+    const isRootMount = mount.prefix === '/';
+    if (
+      isRootMount ||
+      urlPath === mount.prefix ||
+      urlPath.startsWith(mount.prefix + '/')
+    ) {
+      const relPath = isRootMount
+        ? urlPath === '/'
+          ? '/index.html'
+          : urlPath
+        : urlPath.slice(mount.prefix.length) || '/index.html';
       const candidate = resolve(mount.root, '.' + relPath);
       // Security: must stay within mount root
       if (!candidate.startsWith(resolve(mount.root))) continue;
@@ -110,7 +120,18 @@ function serveStaticFile(urlPath: string, res: http.ServerResponse): boolean {
         if (extname(candidate).toLowerCase() === '.css') {
           content = Buffer.from(content.toString('utf-8').replaceAll('asset:///', '/'), 'utf-8');
         }
-        res.writeHead(200, { 'Content-Type': contentType });
+        // App code and the shell must always revalidate (dynamic imports
+        // bypass hard-reload cache busting); immutable-ish assets may cache.
+        const isAppCode =
+          urlPath.startsWith('/bundles-web/') ||
+          urlPath === '/' ||
+          urlPath.endsWith('.html') ||
+          urlPath === '/sw.js' ||
+          extname(candidate).toLowerCase() === '.css';
+        res.writeHead(200, {
+          'Content-Type': contentType,
+          'Cache-Control': isAppCode ? 'no-cache' : 'public, max-age=3600',
+        });
         res.end(content);
         return true;
       }
@@ -312,6 +333,7 @@ export async function startServer(): Promise<http.Server> {
   // Init subsystems
   initIpc(DATA_DIR);
   initFs(DATA_DIR);
+  initOptionalResources(REPO_ROOT, DATA_DIR);
   await initNative();
   await initializeSQL(DATA_DIR, PKG_VERSION);
 

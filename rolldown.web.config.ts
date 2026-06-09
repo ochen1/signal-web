@@ -177,6 +177,11 @@ aliasEntries['electron'] = shim('electron.web.ts');
 // node-fetch → node-fetch shim
 aliasEntries['node-fetch'] = shim('node-fetch.web.ts');
 
+// fs-extra / graceful-fs → browser fs-extra shim (graceful-fs would try to
+// monkey-patch the frozen fs shim namespace at import time)
+aliasEntries['fs-extra'] = shim('fs-extra.web.ts');
+aliasEntries['graceful-fs'] = shim('fs-extra.web.ts');
+
 // ringrtc → ringrtc shim
 aliasEntries['@signalapp/ringrtc'] = shim('ringrtc.web.ts');
 
@@ -203,6 +208,28 @@ aliasEntries[join(ROOT, 'ts/windows/main/preload_test.preload.ts')] = shim('empt
 
 // react-devtools-core → inert (only required in dev mode)
 aliasEntries['react-devtools-core'] = shim('inert.web.ts');
+
+/**
+ * Upstream ts/** files that must be swapped wholesale for the web. Aliases
+ * match import *specifiers*, so relative imports from arbitrary depths
+ * (e.g. '../util/rotatingPinoDest.node.ts') need suffix matching instead.
+ */
+const FILE_REMAPS: Array<[suffix: string, target: string]> = [
+  // file-based pino log rotation → console + ring buffer
+  ['util/rotatingPinoDest.node.ts', shim('rotating-pino-dest.web.ts')],
+];
+
+const fileRemapPlugin = {
+  name: 'web-file-remap',
+  resolveId(id: string) {
+    for (const [suffix, target] of FILE_REMAPS) {
+      if (id.endsWith(suffix)) {
+        return target;
+      }
+    }
+    return null;
+  },
+};
 
 // @signalapp/sqlcipher → inert (sql runs on server only)
 aliasEntries['@signalapp/sqlcipher'] = shim('inert.web.ts');
@@ -238,15 +265,19 @@ const nodeEnvPlugin = {
  */
 const libsignalNativePlugin = {
   name: 'libsignal-native-remap',
-  resolveId(id: string, _importer: string | undefined) {
-    // Match resolved absolute paths ending with the Native.js file
-    if (
-      id.endsWith('@signalapp/libsignal-client/dist/Native.js') ||
-      id.endsWith('/libsignal-client/dist/Native.js')
-    ) {
+  resolveId(id: string, importer: string | undefined) {
+    // libsignal's own files import './Native.js' RELATIVELY, so the hook
+    // sees the raw specifier — match on (specifier basename, importer).
+    const isNativeSpecifier =
+      id === './Native.js' ||
+      id === './Native' ||
+      id.endsWith('/Native.js') ||
+      id.endsWith('libsignal-client/dist/Native');
+    const fromLibsignal =
+      importer != null && importer.includes('@signalapp/libsignal-client');
+    if (isNativeSpecifier && (fromLibsignal || id.includes('libsignal-client'))) {
       return join(ROOT, 'web/generated/native-shim.web.ts');
     }
-    // Also handle if rolldown resolves to the actual file path
     return null;
   },
 };
@@ -267,6 +298,7 @@ const bootConfig = {
   plugins: [
     nodeEnvPlugin,
     libsignalNativePlugin,
+    fileRemapPlugin,
     {
       name: 'external-bundles-web',
       // Leave /bundles-web/* dynamic imports as runtime URLs
@@ -305,6 +337,7 @@ const appConfig = {
   plugins: [
     nodeEnvPlugin,
     libsignalNativePlugin,
+    fileRemapPlugin,
   ],
   resolve: {
     alias: aliasEntries,

@@ -16,6 +16,7 @@
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { MenuOptionsType } from '../../ts/types/menu.std.ts';
+import { getOptionalResource } from './optionalResources.node.ts';
 
 // Type for optional SQL remove-db callback (set by index.node.ts)
 type RemoveDbFn = () => Promise<void>;
@@ -152,6 +153,24 @@ export async function handleIpcInvoke(
   // --- window state ---
   if (channel === 'getMainWindowStats') {
     return { isMaximized: false, isFullScreen: false };
+  }
+
+  // --- zoom (browser zoom is user-controlled) ---
+  if (channel === 'getZoomFactor') {
+    return 1;
+  }
+  if (channel === 'setZoomFactor' || channel === 'zoomReset') {
+    return undefined;
+  }
+
+  // --- optional resources (emoji search index, jumbo emoji font) ---
+  if (channel === 'OptionalResourceService:getData') {
+    return getOptionalResource(String(args[0]));
+  }
+
+  // --- orphaned attachment cleanup (attachments live on the server) ---
+  if (channel === 'cleanup-orphaned-attachments') {
+    return undefined;
   }
 
   // --- menu options ---

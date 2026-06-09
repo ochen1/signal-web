@@ -445,7 +445,20 @@ class RingRTCTypeStub {
   handleCallLinkUpdate(): void {}
 }
 
-export const RingRTC = new RingRTCTypeStub();
+// Any method not explicitly stubbed above becomes a no-op returning
+// undefined, so upstream calling code never crashes on a missing member
+// (e.g. RingRTC.setConfig at startup).
+export const RingRTC = new Proxy(new RingRTCTypeStub(), {
+  get(target, prop, receiver) {
+    if (prop in target) {
+      return Reflect.get(target, prop, receiver);
+    }
+    if (typeof prop === 'string') {
+      return () => undefined;
+    }
+    return undefined;
+  },
+}) as RingRTCTypeStub & Record<string, (...args: Array<unknown>) => unknown>;
 export { RingRTCTypeStub as RingRTCType };
 
 export default {

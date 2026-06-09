@@ -162,7 +162,18 @@ export function buildBootPayload(opts: BootOptions): BootPayload {
       console.warn(`[boot] Could not read config/${env}.json`);
     }
   }
-  const cfg = deepMerge(defaultCfg, envCfg);
+  let cfg = deepMerge(defaultCfg, envCfg);
+
+  // local-<env>.json carries buildCreation/buildExpiration written by
+  // `pnpm run get-expire-time` (same precedence as the `config` package).
+  const localCfgPath = join(REPO_ROOT, 'config', `local-${env}.json`);
+  if (existsSync(localCfgPath)) {
+    try {
+      cfg = deepMerge(cfg, readJson<Record<string, unknown>>(localCfgPath));
+    } catch {
+      console.warn(`[boot] Could not read config/local-${env}.json`);
+    }
+  }
 
   // --- package.json ---
   const pkgJson = readJson<{ version: string; productName: string }>(

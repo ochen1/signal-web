@@ -62,4 +62,8 @@ export function sendInitialPushes(ws: WebSocket): void {
       platform: process.platform,
     },
   ]);
+  // Electron main sends 'activate' when the window becomes visible; the
+  // renderer's whenWindowVisible() (and thus the installer screen) waits
+  // for it. A browser tab that opened the socket is by definition visible.
+  pushToSession(ws, 'activate', []);
 }

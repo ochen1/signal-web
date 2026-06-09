@@ -175,8 +175,34 @@ function reviveError(error: unknown, method: string): unknown {
   return revived;
 }
 
+function hasCallbackObject(args: ReadonlyArray<unknown>): boolean {
+  return args.some(arg => {
+    if (arg == null || typeof arg !== 'object') {
+      return false;
+    }
+    if (ArrayBuffer.isView(arg) || Array.isArray(arg) || isWireHandle(arg)) {
+      return false;
+    }
+    if ((arg as { _nativeHandle?: unknown })._nativeHandle != null) {
+      return false;
+    }
+    return !isPlainObject(arg) && hasMethods(arg);
+  });
+}
+
 export function nativeCall(method: string, args: ReadonlyArray<unknown>): unknown {
-  const kind = getManifest()[method] ?? 'sync';
+  let kind = getManifest()[method] ?? 'sync';
+
+  // Callback-carrying calls must use the WebSocket path regardless of
+  // classification: the server re-enters the browser mid-call, which the
+  // blocking sync-XHR transport cannot service.
+  if (kind === 'sync' && hasCallbackObject(args)) {
+    // eslint-disable-next-line no-console
+    console.warn(
+      `libsignal bridge: upgrading sync call ${method} to async (callback arg)`
+    );
+    kind = 'async';
+  }
 
   if (kind === 'async') {
     const prepared = args.map(arg =>
@@ -199,6 +225,12 @@ export function nativeCall(method: string, args: ReadonlyArray<unknown>): unknow
     throw reviveError(error, method);
   }
 }
+
+// Debug access from the devtools console (self-hosted tool; harmless).
+(globalThis as unknown as Record<string, unknown>).__SIGNAL_WEB_DEBUG__ = {
+  bridge,
+  nativeCall,
+};
 
 // Install the callback-path transforms on the transport.
 bridge.reviveCallbackArg = reviveIncoming;

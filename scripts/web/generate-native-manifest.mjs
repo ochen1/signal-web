@@ -71,6 +71,17 @@ while ((m = asyncRuntimeRegex.exec(nativeDtsContent)) !== null) {
   asyncByParam.add(m[1]);
 }
 
+// Functions that take callback/listener objects must use the WebSocket
+// bridge path even when they return synchronously: the server re-enters
+// the browser via cbreq frames, which the blocking sync-XHR path cannot
+// service (e.g. *_init_listener taking a ChatListener/ProvisioningListener).
+const callbackParamRegex = /\b(\w+):\s*\([^)]*\b\w*[lL]istener\s*:[^)]*\)/g;
+while ((m = callbackParamRegex.exec(nativeDtsContent)) !== null) {
+  if (m[1] !== 'initLogger') {
+    asyncByParam.add(m[1]);
+  }
+}
+
 console.log(`Async by return type: ${asyncByReturnType.size}`);
 console.log(`Async by asyncRuntime param: ${asyncByParam.size}`);
 
