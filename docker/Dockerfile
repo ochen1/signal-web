@@ -54,11 +54,6 @@ RUN apt-get update && \
 
 RUN corepack enable && corepack prepare pnpm@10.18.1 --activate
 
-# @signalapp/ringrtc (linked by upstream's sql worker bundle for call
-# enums) dlopens libpulse at load time on Linux.
-RUN apt-get update && apt-get install -y --no-install-recommends libpulse0 \
-    && rm -rf /var/lib/apt/lists/*
-
 WORKDIR /app
 COPY --from=build /app /app
 
