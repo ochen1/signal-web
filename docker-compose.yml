@@ -1,0 +1,31 @@
+# Copyright 2026 Signal Web contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Self-hosted Signal Web.
+#
+#   docker compose up -d
+#   open http://localhost:8915
+#
+# PWA installation and WebCrypto require a secure context: localhost works
+# as-is; for LAN/Internet use, put this behind your TLS reverse proxy
+# (Caddy/Traefik/nginx) and forward both HTTP and WebSocket traffic.
+
+services:
+  signal-web:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    image: signal-web:latest
+    restart: unless-stopped
+    ports:
+      - '8915:8915'
+    environment:
+      # production | staging | development (Signal service endpoints)
+      SIGNAL_ENV: production
+      SIGNAL_WEB_LOCALE: en
+    volumes:
+      # SQLCipher database, attachments, settings. Treat as sensitive!
+      - signal-web-data:/data
+
+volumes:
+  signal-web-data:

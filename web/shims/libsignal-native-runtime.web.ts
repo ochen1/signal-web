@@ -1,0 +1,221 @@
+// Copyright 2026 Signal Web contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+/**
+ * Runtime for the browser-side libsignal Native proxy. The generated module
+ * web/generated/native-shim.web.ts re-exports one wrapper per flat Native
+ * function, all funneling into nativeCall() here.
+ *
+ * - sync-classified calls block on the sync XHR bridge path;
+ * - async-classified calls go over the WebSocket and may carry callback
+ *   objects (protocol stores), which the server re-enters via cbreq frames;
+ * - opaque native values travel as WireHandle tokens. libsignal's JS
+ *   wrapper classes store whatever Native returns as `_nativeHandle`, so
+ *   tokens flow back into later calls without the wrappers noticing.
+ */
+
+import { Buffer } from 'buffer';
+
+import { bridge } from '../bridge/client.web.ts';
+import type { WireHandle } from '../bridge/protocol.std.ts';
+import { isWireHandle } from '../bridge/protocol.std.ts';
+import { getBootPayload } from '../boot/payload.web.ts';
+
+const RELEASE_FLUSH_DELAY_MS = 1_000;
+
+let pendingReleases: Array<number> = [];
+let releaseTimer: ReturnType<typeof setTimeout> | undefined;
+
+const finalizer = new FinalizationRegistry<number>(handleId => {
+  pendingReleases.push(handleId);
+  if (releaseTimer == null) {
+    releaseTimer = setTimeout(() => {
+      releaseTimer = undefined;
+      const batch = pendingReleases;
+      pendingReleases = [];
+      bridge.releaseHandles(batch);
+    }, RELEASE_FLUSH_DELAY_MS);
+  }
+});
+
+function getManifest(): Record<string, 'sync' | 'async'> {
+  return getBootPayload()?.nativeManifest ?? {};
+}
+
+function isPlainObject(value: object): boolean {
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function hasMethods(value: object): boolean {
+  let proto: unknown = value;
+  while (proto != null && proto !== Object.prototype) {
+    for (const name of Object.getOwnPropertyNames(proto)) {
+      if (name === 'constructor') {
+        continue;
+      }
+      const descriptor = Object.getOwnPropertyDescriptor(proto, name);
+      if (descriptor && typeof descriptor.value === 'function') {
+        return true;
+      }
+    }
+    proto = Object.getPrototypeOf(proto);
+  }
+  return false;
+}
+
+/**
+ * Convert an outgoing argument (or callback return value) to its wire form.
+ */
+export function prepareOutgoing(
+  value: unknown,
+  options: { allowCallbacks: boolean; context: string }
+): unknown {
+  if (value == null || typeof value !== 'object') {
+    if (typeof value === 'function') {
+      throw new TypeError(
+        `libsignal bridge: bare function argument in ${options.context}`
+      );
+    }
+    return value;
+  }
+  if (ArrayBuffer.isView(value)) {
+    return value;
+  }
+  if (isWireHandle(value)) {
+    return value;
+  }
+  const withHandle = value as { _nativeHandle?: unknown };
+  if (withHandle._nativeHandle != null) {
+    return prepareOutgoing(withHandle._nativeHandle, options);
+  }
+  if (Array.isArray(value)) {
+    return value.map(item => prepareOutgoing(item, options));
+  }
+  if (isPlainObject(value)) {
+    const out: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value)) {
+      out[key] = prepareOutgoing(item, options);
+    }
+    return out;
+  }
+  if (hasMethods(value)) {
+    if (!options.allowCallbacks) {
+      throw new TypeError(
+        `libsignal bridge: callback object passed to sync call ${options.context}`
+      );
+    }
+    return bridge.registerCallback(value as Record<string, unknown>);
+  }
+  throw new TypeError(
+    `libsignal bridge: cannot send ${value.constructor?.name ?? 'object'} in ${
+      options.context
+    }`
+  );
+}
+
+/** Convert an incoming wire value into what libsignal JS wrappers expect. */
+export function reviveIncoming(value: unknown): unknown {
+  if (value == null || typeof value !== 'object') {
+    return value;
+  }
+  if (value instanceof Uint8Array) {
+    // libsignal callers expect Buffer methods on returned byte arrays.
+    return Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+  }
+  if (isWireHandle(value)) {
+    finalizer.register(value, (value as WireHandle).__native_handle);
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.map(reviveIncoming);
+  }
+  if (isPlainObject(value)) {
+    const out: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value)) {
+      out[key] = reviveIncoming(item);
+    }
+    return out;
+  }
+  return value;
+}
+
+// Reconstruct libsignal error classes so `instanceof LibSignalErrorBase`
+// and `.code` checks in app code keep working across the bridge. The
+// Errors module is pure JS and ships in the browser bundle.
+let errorClasses: Record<string, unknown> | undefined;
+
+export function registerErrorClasses(classes: Record<string, unknown>): void {
+  errorClasses = classes;
+}
+
+function reviveError(error: unknown, method: string): unknown {
+  if (!(error instanceof Error) || errorClasses == null) {
+    return error;
+  }
+  const ErrorClass = errorClasses[error.name];
+  if (typeof ErrorClass !== 'function') {
+    return error;
+  }
+  const revived = Object.create(
+    (ErrorClass as { prototype: object }).prototype
+  ) as Error & Record<string, unknown>;
+  for (const key of Object.keys(error)) {
+    revived[key] = (error as unknown as Record<string, unknown>)[key];
+  }
+  revived.message = error.message;
+  revived.stack = error.stack;
+  Object.defineProperty(revived, 'name', {
+    value: error.name,
+    configurable: true,
+  });
+  if (revived.operation == null) {
+    revived.operation = method;
+  }
+  return revived;
+}
+
+export function nativeCall(method: string, args: ReadonlyArray<unknown>): unknown {
+  const kind = getManifest()[method] ?? 'sync';
+
+  if (kind === 'async') {
+    const prepared = args.map(arg =>
+      prepareOutgoing(arg, { allowCallbacks: true, context: method })
+    );
+    return bridge
+      .invoke('native', method, prepared)
+      .then(reviveIncoming)
+      .catch(error => {
+        throw reviveError(error, method);
+      });
+  }
+
+  const prepared = args.map(arg =>
+    prepareOutgoing(arg, { allowCallbacks: false, context: method })
+  );
+  try {
+    return reviveIncoming(bridge.syncCall(method, prepared));
+  } catch (error) {
+    throw reviveError(error, method);
+  }
+}
+
+// Install the callback-path transforms on the transport.
+bridge.reviveCallbackArg = reviveIncoming;
+bridge.prepareCallbackResult = value =>
+  prepareOutgoing(value, {
+    allowCallbacks: false,
+    context: 'callback result',
+  });
+
+/** Local stand-ins for the two non-RPC Native entry points. */
+export function registerErrorsLocal(errorsModule: Record<string, unknown>): void {
+  registerErrorClasses(errorsModule);
+}
+
+export function initLoggerLocal(
+  _maxLevel: unknown,
+  _callback: unknown
+): void {
+  // Server-side libsignal logging is configured by the bridge server.
+}
