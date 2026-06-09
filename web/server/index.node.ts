@@ -155,7 +155,7 @@ type SessionState = {
 
 function sendFrame(session: SessionState, frame: object): void {
   if (session.ws.readyState === 1 /* OPEN */) {
-    session.ws.send(msgpackEncode(frame));
+    session.ws.send(msgpackEncode(frame, { ignoreUndefined: true, useBigInt64: true }));
   }
 }
 
@@ -216,7 +216,7 @@ function handleMessage(session: SessionState, data: Buffer | ArrayBuffer | Buffe
 
   let frame: BridgeFrame;
   try {
-    frame = msgpackDecode(buf) as BridgeFrame;
+    frame = msgpackDecode(buf, { useBigInt64: true }) as BridgeFrame;
   } catch (err) {
     console.error('[ws] Failed to decode frame:', err);
     return;
@@ -259,7 +259,7 @@ async function handleHttpRequest(
     const accept = req.headers.accept ?? '';
     if (accept.includes('application/msgpack') || accept.includes('application/octet-stream')) {
       res.writeHead(200, { 'Content-Type': 'application/msgpack' });
-      res.end(Buffer.from(msgpackEncode(payload)));
+      res.end(Buffer.from(msgpackEncode(payload, { ignoreUndefined: true, useBigInt64: true })));
     } else {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(payload));
@@ -272,7 +272,7 @@ async function handleHttpRequest(
     const body = await readBody(req);
     let reqFrame: RequestFrame;
     try {
-      reqFrame = msgpackDecode(body) as RequestFrame;
+      reqFrame = msgpackDecode(body, { useBigInt64: true }) as RequestFrame;
     } catch (err) {
       res.writeHead(400); res.end('Bad Request: invalid msgpack');
       return;
@@ -293,7 +293,7 @@ async function handleHttpRequest(
     }
     const resFrame: ResponseFrame = { t: 'res', id: reqFrame.id, ok, value: result, error: wireError };
     res.writeHead(200, { 'Content-Type': 'application/msgpack' });
-    res.end(Buffer.from(msgpackEncode(resFrame)));
+    res.end(Buffer.from(msgpackEncode(resFrame, { ignoreUndefined: true, useBigInt64: true })));
     return;
   }
 

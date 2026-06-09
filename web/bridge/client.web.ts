@@ -237,14 +237,8 @@ export class BridgeClient {
   send(ns: BridgeNamespace, method: string, args: ReadonlyArray<unknown>): void {
     const id = this.#requestId;
     this.#requestId += 1;
-    // Fire-and-forget: we still allocate an id but never await it.
+    // Fire-and-forget: the server never answers these, so no pending entry.
     this.#sendFrame({ t: 'req', id, ns, method, args });
-    this.#pending.set(id, {
-      resolve: () => undefined,
-      reject: () => undefined,
-      ns,
-      method,
-    });
   }
 
   /**

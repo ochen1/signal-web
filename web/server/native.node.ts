@@ -198,7 +198,11 @@ function buildCallbackProxy(cb: WireCallback, ctx: DecodeContext): unknown {
       });
 
       ctx.sendFrame(frame);
-      return resultPromise;
+      // The browser's callback result may itself contain WireHandles
+      // (e.g. a session store returning a SessionRecord token) — decode
+      // them back into registry values before handing them to native.
+      const raw = await resultPromise;
+      return decodeArg(raw, ctx);
     };
   }
   return proxy;
