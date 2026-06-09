@@ -1,0 +1,12 @@
+# Signal Web docker build context exclusions
+.git
+node_modules
+**/node_modules
+bundles
+bundles-web
+release
+dist
+tmp
+.DS_Store
+*.log
+docs/web/screenshot-*.jpeg

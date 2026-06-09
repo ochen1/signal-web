@@ -152,6 +152,34 @@ production (docker-compose example provided).
 - Patches to upstream `ts/**` are kept minimal and guarded; the goal is
   rebase-ability onto future upstream releases.
 
+## Implementation notes (learned the hard way)
+
+- libsignal's own dist files import `./Native.js` **relatively**, so the
+  rolldown swap must match on (specifier basename, importer) — a plain
+  alias or resolved-path check silently leaves the real loader in the
+  bundle with an inert `node-gyp-build`, and every native call becomes a
+  no-op Proxy that *looks* like it succeeds.
+- `*_init_listener` natives return `void` but accept listener objects;
+  they are classified `async` (WS path) since the blocking sync-XHR
+  transport cannot service the server's re-entrant `cbreq` frames. The
+  runtime also auto-upgrades any sync-classified call carrying callback
+  objects, with a console warning.
+- `whenWindowVisible()` gates the installer screen on Electron's
+  `'activate'` event; the bridge pushes `activate` on every socket
+  connect.
+- Boot config must layer `config/local-<env>.json` (written by
+  `get-expire-time`) or the client believes the build expired in 1970.
+- `/bundles-web/*` and HTML/CSS are served `Cache-Control: no-cache`:
+  Chrome does not hard-reload-bust dynamically imported modules.
+- `graceful-fs` (via `fs-extra`) monkey-patches the fs module at import
+  time, which throws on a frozen ESM namespace — both are aliased to a
+  browser fs-extra shim.
+- `app/OptionalResourceService.main.ts` is ported server-side
+  (digest-verified CDN fetch + disk cache); emoji search indexes degrade
+  to an empty list if the CDN is unreachable.
+- `/api/proxy` only forwards to `*.signal.org`,
+  `*.signalusercontent.com`, `*.signalcaptchas.org` over https.
+
 ## Known v1 limitations
 
 - No calls (ringrtc stubbed). No spellcheck, tray, auto-update.

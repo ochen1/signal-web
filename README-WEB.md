@@ -4,6 +4,13 @@ A fork of [Signal Desktop](https://github.com/signalapp/Signal-Desktop)
 (v8.13.0) that runs as a **self-hosted web app / PWA** instead of an
 Electron app.
 
+![Signal Web rendering the device-link QR screen in Chrome](docs/web/screenshot-qr-link.jpeg)
+
+*The real Signal Desktop UI running in a browser tab: the QR code above
+is a live provisioning URI from Signal's production servers, obtained by
+the bridge server's libsignal and delivered to the browser over the
+bridge's callback channel.*
+
 The Electron main process is replaced by a Node.js **bridge server** that
 you host yourself. It keeps the *exact same* storage engine (SQLCipher via
 `ts/sql`) and crypto engine (`@signalapp/libsignal-client`, native) as the
@@ -69,10 +76,32 @@ design. The short version:
   needs no CORS exceptions; plain HTTP (CDN, …) goes through an
   allowlisted `/api/proxy`.
 
-## Status / limitations
+## Status
+
+Verified working (Chrome, June 2026):
+
+- ✅ Full Signal Desktop UI bundle (~18 MB) evaluates and boots in the
+  browser with **zero console errors**
+- ✅ **Storage bridge**: the renderer's real `ts/sql` calls run against
+  SQLCipher on the server (all 1720 schema migrations apply)
+- ✅ **Crypto bridge**: libsignal key generation, signing and
+  verification round-trip from browser JS to the native library
+  (sync-XHR path) — `PublicKey_Verify` returns `true` for a browser-made
+  `PrivateKey_Sign`
+- ✅ **Live provisioning**: the device-link screen shows a real QR code
+  from `chat.signal.org` (chat socket terminates on the bridge server;
+  `ProvisioningListener` callbacks re-enter the browser over the
+  WebSocket)
+- ✅ **PWA**: manifest + icons + service worker; the app shell loads
+  offline (boot then reports the bridge is unreachable)
+- ✅ Bridge smoke test: `pnpm run smoke:web` (5/5)
+
+## Limitations
 
 - 🚫 Calls (voice/video) are stubbed out (`@signalapp/ringrtc` is native).
-- 🚫 Spellcheck, tray icon, OS notifications-actions, auto-update: N/A.
+- 🚫 Spellcheck, tray icon, OS notification actions, auto-update: N/A.
+- ⚠️ Attachment upload/download streaming is not yet bridged (the `fs`
+  namespace is minimal); linking + text messaging flows are the focus.
 - ⚠️ One browser profile ↔ one server data dir, like one desktop install.
 - See docs/web/ARCHITECTURE.md "Known v1 limitations" for the full list.
 
