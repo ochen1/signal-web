@@ -98,6 +98,7 @@
     "build:rolldown": "rolldown -c",
     "build:rolldown:prod": "pnpm build:rolldown --minify",
     "build:web": "pnpm exec node scripts/web/generate-native-shim.mjs && pnpm exec node scripts/web/generate-native-manifest.mjs && rolldown -c rolldown.web.config.ts",
+    "dev:web": "run-p \"build:web -- --watch\" start:web",
     "build:esbuild:prod": "pnpm build:rolldown:prod",
     "build:policy-files": "node scripts/gen-policy-files.mjs",
     "build:styles": "pnpm run \"/^build:styles:(sass|tailwind)$/\"",

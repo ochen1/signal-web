@@ -21,15 +21,21 @@ WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
 COPY patches ./patches
 COPY packages ./packages
-# use-node-version would make pnpm download another Node inside the image;
-# the image already pins 24.15.0.
+# - use-node-version would make pnpm download another Node inside the
+#   image; the image already pins 24.15.0.
+# - The root postinstall (acknowledgments + electron-builder
+#   install-app-deps) needs the full source tree and Electron tooling,
+#   neither of which the web image wants; dependency-level install
+#   scripts (native builds) still run.
 RUN sed -i '/use-node-version/d' .npmrc && \
+    npm pkg set scripts.postinstall="echo web image: skipping electron postinstall" && \
     pnpm install --frozen-lockfile
 
-# Source + build.
+# Source + build. SOURCE_DATE_EPOCH replaces `git show` in
+# get-expire-time (.git is not in the build context).
 COPY . .
 RUN sed -i '/use-node-version/d' .npmrc && \
-    pnpm run generate && \
+    SOURCE_DATE_EPOCH=$(date +%s) pnpm run generate && \
     pnpm run build:web
 
 FROM node:24.15.0-bookworm-slim AS runtime
