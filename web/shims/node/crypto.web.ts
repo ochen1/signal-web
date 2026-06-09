@@ -39,6 +39,51 @@ export function randomUUID(): string {
   return globalThis.crypto.randomUUID();
 }
 
+// node:crypto.randomInt — uniform integer in [min, max) (or [0, max) with
+// one arg). Used by generateRegistrationId() during linking. Rejection
+// sampling keeps the distribution uniform.
+export function randomInt(
+  minOrMax: number,
+  maybeMax?: number,
+  callback?: (err: Error | null, value?: number) => void
+): number | void {
+  const min = maybeMax === undefined ? 0 : minOrMax;
+  const max = maybeMax === undefined ? minOrMax : maybeMax;
+
+  const run = (): number => {
+    if (!Number.isSafeInteger(min) || !Number.isSafeInteger(max)) {
+      throw new TypeError('randomInt: args must be safe integers');
+    }
+    const range = max - min;
+    if (range <= 0) {
+      throw new RangeError('randomInt: max must be greater than min');
+    }
+    // Draw 6 random bytes (48 bits) and reject the non-uniform tail.
+    const bytes = new Uint8Array(6);
+    const limit = 2 ** 48;
+    const maxUniform = limit - (limit % range);
+    let value: number;
+    do {
+      globalThis.crypto.getRandomValues(bytes);
+      value = 0;
+      for (let i = 0; i < 6; i += 1) {
+        value = value * 256 + bytes[i];
+      }
+    } while (value >= maxUniform);
+    return min + (value % range);
+  };
+
+  if (typeof callback === 'function') {
+    try {
+      callback(null, run());
+    } catch (error) {
+      callback(error as Error);
+    }
+    return undefined;
+  }
+  return run();
+}
+
 // Hash functions
 const HASH_MAP: Record<string, (...args: unknown[]) => unknown> = {
   'sha256': sha256,
@@ -288,6 +333,7 @@ export default {
   randomBytes,
   randomFillSync,
   randomUUID,
+  randomInt,
   createHash,
   createHmac,
   timingSafeEqual,
