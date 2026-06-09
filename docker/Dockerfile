@@ -46,7 +46,18 @@ ENV NODE_ENV=production \
     SIGNAL_WEB_DATA=/data \
     PORT=8915
 
+# Upstream's SQL worker bundle links @signalapp/ringrtc, whose Linux
+# prebuilt needs libpulse at dlopen time even though calls are unused.
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends libpulse0 && \
+    rm -rf /var/lib/apt/lists/*
+
 RUN corepack enable && corepack prepare pnpm@10.18.1 --activate
+
+# @signalapp/ringrtc (linked by upstream's sql worker bundle for call
+# enums) dlopens libpulse at load time on Linux.
+RUN apt-get update && apt-get install -y --no-install-recommends libpulse0 \
+    && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 COPY --from=build /app /app
