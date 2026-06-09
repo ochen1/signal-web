@@ -21,22 +21,27 @@ import type { WireHandle } from '../bridge/protocol.std.ts';
 import { isWireHandle } from '../bridge/protocol.std.ts';
 import { getBootPayload } from '../boot/payload.web.ts';
 
-const RELEASE_FLUSH_DELAY_MS = 1_000;
-
-let pendingReleases: Array<number> = [];
-let releaseTimer: ReturnType<typeof setTimeout> | undefined;
-
-const finalizer = new FinalizationRegistry<number>(handleId => {
-  pendingReleases.push(handleId);
-  if (releaseTimer == null) {
-    releaseTimer = setTimeout(() => {
-      releaseTimer = undefined;
-      const batch = pendingReleases;
-      pendingReleases = [];
-      bridge.releaseHandles(batch);
-    }, RELEASE_FLUSH_DELAY_MS);
-  }
-});
+/**
+ * Auto-release is DISABLED on purpose.
+ *
+ * A WireHandle is an opaque server-side native object. Many of them are
+ * long-lived (chat/CDSI connections, stores) that the SERVER keeps alive on
+ * our behalf, and the same server handle id can be wrapped by several
+ * short-lived browser objects. Releasing a handle when one browser wrapper
+ * is garbage-collected would free a server object still in use — which, for
+ * a chat connection, closes the socket mid-registration. (That was the
+ * cause of linking dying at "Syncing messages".)
+ *
+ * For a single-user self-hosted session, letting server handles accumulate
+ * until the process restarts is the correct, safe trade-off. The explicit
+ * release frame remains in the protocol for callers that genuinely own a
+ * disposable handle, but the renderer never triggers it automatically.
+ */
+const finalizer = {
+  register(_target: object, _handleId: number): void {
+    // intentionally a no-op — see the comment above
+  },
+};
 
 function getManifest(): Record<string, 'sync' | 'async'> {
   return getBootPayload()?.nativeManifest ?? {};
