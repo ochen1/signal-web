@@ -115,8 +115,9 @@ export function initNative(): Promise<void> {
         registerErrors(errorsModule);
       }
       if (typeof initLogger === 'function') {
-        // LogLevel.Warn = 2
-        initLogger(2, (_level: unknown, target: unknown, _file: unknown, _line: unknown, message: unknown) => {
+        // LogLevel: Error=1 Warn=2 Info=3 Debug=4 Trace=5
+        const level = process.env.SIGNAL_WEB_TRACE != null ? 4 : 2;
+        initLogger(level, (_level: unknown, target: unknown, _file: unknown, _line: unknown, message: unknown) => {
           console.log(`[libsignal:${target}] ${message}`);
         });
       }
@@ -176,6 +177,14 @@ function decodeArg(arg: unknown, ctx: DecodeContext, depth = 0): unknown {
 
 let _cbReqCounter = 1;
 
+const TRACE = process.env.SIGNAL_WEB_TRACE != null;
+function trace(...args: Array<unknown>): void {
+  if (TRACE) {
+    // eslint-disable-next-line no-console
+    console.log('[native-trace]', ...args);
+  }
+}
+
 function buildCallbackProxy(cb: WireCallback, ctx: DecodeContext): unknown {
   const { __bridge_callback: cbId, __methods: methods } = cb;
 
@@ -183,6 +192,7 @@ function buildCallbackProxy(cb: WireCallback, ctx: DecodeContext): unknown {
   for (const method of methods) {
     proxy[method] = async (...nativeArgs: unknown[]): Promise<unknown> => {
       if (!ctx.sendFrame) throw new Error('Callback context lost');
+      trace(`listener→browser ${method}(${nativeArgs.length} args)`);
 
       const id = _cbReqCounter++;
       const frame: CallbackRequestFrame = {
@@ -303,13 +313,28 @@ export async function invokeNative(
   const ctx: DecodeContext = { ws, pendingCallbacks, cbCounter: new Map(), sendFrame };
   const decodedArgs = (rawArgs as unknown[]).map(a => decodeArg(a, ctx));
 
-  const result = (fn as (...a: unknown[]) => unknown)(...decodedArgs);
+  const isInteresting =
+    TRACE && /Chat|Connection|connect|listener|Cdsi|disconnect|Provision/i.test(method);
+  if (isInteresting) {
+    trace(`call ${method}`);
+  }
 
   let resolved: unknown;
-  if (result instanceof Promise) {
-    resolved = await result;
-  } else {
-    resolved = result;
+  try {
+    const result = (fn as (...a: unknown[]) => unknown)(...decodedArgs);
+    if (result instanceof Promise) {
+      resolved = await result;
+    } else {
+      resolved = result;
+    }
+  } catch (error) {
+    if (isInteresting) {
+      trace(`call ${method} THREW`, (error as Error)?.message);
+    }
+    throw error;
+  }
+  if (isInteresting) {
+    trace(`call ${method} → ok`);
   }
 
   return encodeResult(resolved);

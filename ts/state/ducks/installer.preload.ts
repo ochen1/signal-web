@@ -400,6 +400,10 @@ function finishInstall({
       );
       window.IPC.removeSetupMenuItems();
     } catch (error) {
+      log.error(
+        'finishInstall: registerSecondDevice failed',
+        Errors.toLogFormat(error)
+      );
       if (error instanceof HTTPError) {
         switch (error.code) {
           case 409:
