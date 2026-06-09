@@ -165,7 +165,18 @@ export async function handleIpcInvoke(
 
   // --- optional resources (emoji search index, jumbo emoji font) ---
   if (channel === 'OptionalResourceService:getData') {
-    return getOptionalResource(String(args[0]));
+    const name = String(args[0]);
+    const data = await getOptionalResource(name);
+    if (data != null) {
+      return data;
+    }
+    // Degrade gracefully when the CDN is unreachable: emoji search
+    // indexes are JSON arrays, and an empty one is schema-valid
+    // (ts/windows/context.preload.ts getLocalizedEmojiList).
+    if (name.startsWith('emoji-index-')) {
+      return new TextEncoder().encode('[]');
+    }
+    return undefined;
   }
 
   // --- orphaned attachment cleanup (attachments live on the server) ---

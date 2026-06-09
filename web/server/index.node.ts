@@ -34,6 +34,7 @@ import { invokeNative, releaseHandles, handleCallbackResponse, initNative } from
 import { initIpc, handleIpcInvoke, warnSendOnce, setRemoveDbFn } from './ipc.node.ts';
 import { initFs, handleFsCall } from './fs.node.ts';
 import { initOptionalResources } from './optionalResources.node.ts';
+import { handleProxyRequest } from './proxy.node.ts';
 import { registerSession, pushToAll, sendInitialPushes } from './push.node.ts';
 import type { CallbackRequestFrame } from '../bridge/protocol.std.ts';
 
@@ -278,7 +279,7 @@ async function handleHttpRequest(
   if (req.method === 'GET' && pathname === '/api/boot') {
     const payload = getBootPayload();
     const accept = req.headers.accept ?? '';
-    if (accept.includes('application/msgpack') || accept.includes('application/octet-stream')) {
+    if (accept.includes('msgpack') || accept.includes('application/octet-stream')) {
       res.writeHead(200, { 'Content-Type': 'application/msgpack' });
       res.end(Buffer.from(msgpackEncode(payload, { ignoreUndefined: true, useBigInt64: true })));
     } else {
@@ -315,6 +316,21 @@ async function handleHttpRequest(
     const resFrame: ResponseFrame = { t: 'res', id: reqFrame.id, ok, value: result, error: wireError };
     res.writeHead(200, { 'Content-Type': 'application/msgpack' });
     res.end(Buffer.from(msgpackEncode(resFrame, { ignoreUndefined: true, useBigInt64: true })));
+    return;
+  }
+
+  // /api/proxy?url=… — allowlisted forwarder for CORS-blocked Signal hosts
+  if (pathname === '/api/proxy') {
+    const target = url.searchParams.get('url');
+    if (!target) {
+      res.writeHead(400, { 'Content-Type': 'text/plain' });
+      res.end('proxy: missing url parameter');
+      return;
+    }
+    const body = req.method === 'GET' || req.method === 'HEAD'
+      ? Buffer.alloc(0)
+      : await readBody(req);
+    await handleProxyRequest(req, res, target, body);
     return;
   }
 
