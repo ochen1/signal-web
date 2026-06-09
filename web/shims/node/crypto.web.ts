@@ -1,0 +1,306 @@
+// Copyright 2026 Signal Web contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+/**
+ * Browser-compatible shim for node:crypto.
+ * Uses @noble/hashes, @noble/ciphers, and globalThis.crypto (WebCrypto).
+ */
+
+import { sha256, sha224 } from '@noble/hashes/sha2.js';
+import { sha512, sha384 } from '@noble/hashes/sha2.js';
+import { sha1, md5 } from '@noble/hashes/legacy.js';
+import { hmac } from '@noble/hashes/hmac.js';
+import { gcm, ctr, cbc } from '@noble/ciphers/aes.js';
+import { Buffer } from 'buffer';
+
+// Re-export webcrypto for code that does `const { webcrypto } = require('crypto')`
+export const webcrypto = globalThis.crypto;
+
+export function randomBytes(size: number): Buffer {
+  const bytes = new Uint8Array(size);
+  globalThis.crypto.getRandomValues(bytes);
+  return Buffer.from(bytes);
+}
+
+export function randomFillSync<T extends NodeJS.ArrayBufferView>(buffer: T, offset?: number, size?: number): T {
+  const view = new Uint8Array(
+    (buffer as unknown as { buffer: ArrayBuffer }).buffer,
+    (buffer as unknown as { byteOffset: number }).byteOffset,
+    (buffer as unknown as { byteLength: number }).byteLength
+  );
+  const start = offset ?? 0;
+  const len = size ?? view.byteLength - start;
+  const slice = new Uint8Array(view.buffer, view.byteOffset + start, len);
+  globalThis.crypto.getRandomValues(slice);
+  return buffer;
+}
+
+export function randomUUID(): string {
+  return globalThis.crypto.randomUUID();
+}
+
+// Hash functions
+const HASH_MAP: Record<string, (...args: unknown[]) => unknown> = {
+  'sha256': sha256,
+  'sha-256': sha256,
+  'SHA256': sha256,
+  'SHA-256': sha256,
+  'sha512': sha512,
+  'sha-512': sha512,
+  'SHA512': sha512,
+  'SHA-512': sha512,
+  'sha1': sha1,
+  'sha-1': sha1,
+  'SHA1': sha1,
+  'SHA-1': sha1,
+  'md5': md5,
+  'MD5': md5,
+};
+
+class HashShim {
+  private _hashFn: (data: Uint8Array) => Uint8Array;
+  private _chunks: Array<Uint8Array> = [];
+
+  constructor(algorithm: string) {
+    const fn = HASH_MAP[algorithm.toLowerCase()] as ((data: Uint8Array) => Uint8Array) | undefined;
+    if (!fn) {
+      throw new Error(`crypto shim: unsupported hash algorithm: ${algorithm}`);
+    }
+    this._hashFn = fn;
+  }
+
+  update(data: string | Buffer | Uint8Array, _encoding?: string): this {
+    if (typeof data === 'string') {
+      this._chunks.push(new TextEncoder().encode(data));
+    } else {
+      this._chunks.push(data instanceof Uint8Array ? data : new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
+    }
+    return this;
+  }
+
+  digest(encoding?: string): Buffer | string {
+    const total = this._chunks.reduce((sum, c) => sum + c.length, 0);
+    const merged = new Uint8Array(total);
+    let offset = 0;
+    for (const c of this._chunks) {
+      merged.set(c, offset);
+      offset += c.length;
+    }
+    const result = Buffer.from(this._hashFn(merged));
+    if (encoding === 'hex') return result.toString('hex');
+    if (encoding === 'base64') return result.toString('base64');
+    return result;
+  }
+}
+
+export function createHash(algorithm: string): HashShim {
+  return new HashShim(algorithm);
+}
+
+class HmacShim {
+  private _chunks: Array<Uint8Array> = [];
+  private _key: Uint8Array;
+  private _algorithm: string;
+
+  constructor(algorithm: string, key: string | Buffer | Uint8Array) {
+    this._algorithm = algorithm.toLowerCase();
+    if (typeof key === 'string') {
+      this._key = new TextEncoder().encode(key);
+    } else {
+      this._key = key instanceof Uint8Array ? key : new Uint8Array(key.buffer, key.byteOffset, key.byteLength);
+    }
+  }
+
+  update(data: string | Buffer | Uint8Array, _encoding?: string): this {
+    if (typeof data === 'string') {
+      this._chunks.push(new TextEncoder().encode(data));
+    } else {
+      this._chunks.push(data instanceof Uint8Array ? data : new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
+    }
+    return this;
+  }
+
+  digest(encoding?: string): Buffer | string {
+    const total = this._chunks.reduce((sum, c) => sum + c.length, 0);
+    const merged = new Uint8Array(total);
+    let off = 0;
+    for (const c of this._chunks) { merged.set(c, off); off += c.length; }
+    const hashFn = this._algorithm === 'sha512' || this._algorithm === 'sha-512' ? sha512 : sha256;
+    const mac = hmac(hashFn, this._key, merged);
+    const result = Buffer.from(mac);
+    if (encoding === 'hex') return result.toString('hex');
+    if (encoding === 'base64') return result.toString('base64');
+    return result;
+  }
+}
+
+export function createHmac(algorithm: string, key: string | Buffer | Uint8Array): HmacShim {
+  return new HmacShim(algorithm, key);
+}
+
+export function timingSafeEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a[i] ^ b[i];
+  }
+  return diff === 0;
+}
+
+// Cipher/decipher shims using @noble/ciphers
+class CipherShim {
+  protected _algorithm: string;
+  protected _key: Uint8Array;
+  protected _iv: Uint8Array;
+  protected _chunks: Array<Uint8Array> = [];
+  protected _authTagLength: number;
+
+  constructor(algorithm: string, key: Buffer | Uint8Array, iv: Buffer | Uint8Array) {
+    this._algorithm = algorithm.toLowerCase();
+    this._key = key instanceof Uint8Array ? key : new Uint8Array(key.buffer, key.byteOffset, key.byteLength);
+    this._iv = iv instanceof Uint8Array ? iv : new Uint8Array(iv.buffer, iv.byteOffset, iv.byteLength);
+    this._authTagLength = 16;
+  }
+
+  update(data: Buffer | Uint8Array | string, _inputEncoding?: string, _outputEncoding?: string): Buffer {
+    let bytes: Uint8Array;
+    if (typeof data === 'string') {
+      bytes = new TextEncoder().encode(data);
+    } else {
+      bytes = data instanceof Uint8Array ? data : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+    }
+    this._chunks.push(bytes);
+    return Buffer.alloc(0);
+  }
+
+  final(_encoding?: string): Buffer {
+    const total = this._chunks.reduce((sum, c) => sum + c.length, 0);
+    const merged = new Uint8Array(total);
+    let off = 0;
+    for (const c of this._chunks) { merged.set(c, off); off += c.length; }
+
+    try {
+      if (this._algorithm === 'aes-256-gcm') {
+        const stream = gcm(this._key, this._iv);
+        return Buffer.from(stream.encrypt(merged));
+      } else if (this._algorithm === 'aes-256-ctr') {
+        const stream = ctr(this._key, this._iv);
+        return Buffer.from(stream.encrypt(merged));
+      } else if (this._algorithm === 'aes-256-cbc' || this._algorithm === 'aes-128-cbc') {
+        const stream = cbc(this._key, this._iv);
+        return Buffer.from(stream.encrypt(merged));
+      }
+    } catch (e) {
+      throw new Error(`crypto shim: cipher ${this._algorithm} failed: ${e}`);
+    }
+    throw new Error(`crypto shim: unsupported cipher: ${this._algorithm}`);
+  }
+
+  setAutoPadding(_autoPadding?: boolean): this { return this; }
+}
+
+class DecipherShim extends CipherShim {
+  private _authTag: Uint8Array | undefined;
+
+  setAuthTag(tag: Buffer | Uint8Array): this {
+    this._authTag = tag instanceof Uint8Array ? tag : new Uint8Array(tag.buffer, tag.byteOffset, tag.byteLength);
+    return this;
+  }
+
+  final(_encoding?: string): Buffer {
+    const total = this._chunks.reduce((sum, c) => sum + c.length, 0);
+    const merged = new Uint8Array(total);
+    let off = 0;
+    for (const c of this._chunks) { merged.set(c, off); off += c.length; }
+
+    try {
+      if (this._algorithm === 'aes-256-gcm') {
+        // For GCM: append the auth tag to ciphertext so noble can verify
+        let ciphertext = merged;
+        if (this._authTag) {
+          ciphertext = new Uint8Array(merged.length + this._authTag.length);
+          ciphertext.set(merged);
+          ciphertext.set(this._authTag, merged.length);
+        }
+        const stream = gcm(this._key, this._iv);
+        return Buffer.from(stream.decrypt(ciphertext));
+      } else if (this._algorithm === 'aes-256-ctr') {
+        const stream = ctr(this._key, this._iv);
+        return Buffer.from(stream.decrypt(merged));
+      } else if (this._algorithm === 'aes-256-cbc' || this._algorithm === 'aes-128-cbc') {
+        const stream = cbc(this._key, this._iv);
+        return Buffer.from(stream.decrypt(merged));
+      }
+    } catch (e) {
+      throw new Error(`crypto shim: decipher ${this._algorithm} failed: ${e}`);
+    }
+    throw new Error(`crypto shim: unsupported cipher: ${this._algorithm}`);
+  }
+}
+
+export function createCipheriv(algorithm: string, key: Buffer | Uint8Array, iv: Buffer | Uint8Array): CipherShim {
+  return new CipherShim(algorithm, key, iv);
+}
+
+export function createDecipheriv(algorithm: string, key: Buffer | Uint8Array, iv: Buffer | Uint8Array): DecipherShim {
+  return new DecipherShim(algorithm, key, iv);
+}
+
+// sign/verify — not available synchronously in browser; throw helpful errors
+export function sign(_algorithm: string | null, _data: Buffer, _key: unknown): Buffer {
+  throw new Error('crypto shim: sign() not available in browser; use SubtleCrypto API');
+}
+
+export function verify(_algorithm: string | null, _data: Buffer, _key: unknown, _signature: Buffer): boolean {
+  throw new Error('crypto shim: verify() not available in browser; use SubtleCrypto API');
+}
+
+export function createSign(_algorithm: string): never {
+  throw new Error('crypto shim: createSign() not available in browser');
+}
+
+export function createVerify(_algorithm: string): never {
+  throw new Error('crypto shim: createVerify() not available in browser');
+}
+
+export function generateKeyPair(_type: string, _options: unknown, _callback: unknown): void {
+  throw new Error('crypto shim: generateKeyPair() not available in browser; use SubtleCrypto API');
+}
+
+export function generateKeyPairSync(_type: string, _options: unknown): never {
+  throw new Error('crypto shim: generateKeyPairSync() not available in browser');
+}
+
+export function scrypt(_password: unknown, _salt: unknown, _keylen: number, _options: unknown, _callback: unknown): void {
+  throw new Error('crypto shim: scrypt() not available; use WebCrypto PBKDF2 or SubtleCrypto');
+}
+
+export function pbkdf2(_password: unknown, _salt: unknown, _iterations: number, _keylen: number, _digest: string, _callback: unknown): void {
+  throw new Error('crypto shim: pbkdf2() not available synchronously in browser');
+}
+
+export const getHashes = (): Array<string> => ['sha256', 'sha512', 'sha1', 'md5'];
+
+export const getCiphers = (): Array<string> => ['aes-256-gcm', 'aes-256-cbc', 'aes-256-ctr'];
+
+export default {
+  webcrypto,
+  randomBytes,
+  randomFillSync,
+  randomUUID,
+  createHash,
+  createHmac,
+  timingSafeEqual,
+  createCipheriv,
+  createDecipheriv,
+  sign,
+  verify,
+  createSign,
+  createVerify,
+  generateKeyPair,
+  generateKeyPairSync,
+  scrypt,
+  pbkdf2,
+  getHashes,
+  getCiphers,
+};

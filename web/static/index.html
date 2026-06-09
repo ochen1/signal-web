@@ -1,0 +1,109 @@
+<!-- Copyright 2026 Signal Web contributors -->
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      content="width=device-width, user-scalable=no, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0"
+      name="viewport"
+    />
+    <meta http-equiv="X-UA-Compatible" content="IE=edge" />
+    <meta name="description" content="Signal Web" />
+    <!-- CSP is set by the bridge server via HTTP headers; no meta tag here. -->
+    <title>Signal Web</title>
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="theme-color" content="#3a76f0" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
+    <link rel="apple-touch-icon" href="/icons/icon-192.png" />
+    <link
+      rel="preload"
+      href="/fonts/inter-v3.19/Inter-BoldItalic.woff2"
+      as="font"
+      crossorigin
+      type="font/woff2"
+    />
+    <link
+      rel="preload"
+      href="/fonts/inter-v3.19/Inter-Bold.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link
+      rel="preload"
+      href="/fonts/inter-v3.19/Inter-SemiBoldItalic.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link
+      rel="preload"
+      href="/fonts/inter-v3.19/Inter-Italic.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link
+      rel="preload"
+      href="/fonts/inter-v3.19/Inter-SemiBold.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link
+      rel="preload"
+      href="/fonts/inter-v3.19/Inter-Regular.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link
+      rel="preload"
+      href="/fonts/inter-v3.19/Inter-Medium.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link
+      rel="preload"
+      href="/fonts/signal-symbols/SignalSymbolsVariable.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link
+      rel="preload"
+      href="/fonts/emoji.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link rel="preload" href="images/signal-logo.svg" as="image" crossorigin />
+    <link href="/stylesheets/quill.css" rel="stylesheet" type="text/css" />
+    <link href="/stylesheets/manifest.css" rel="stylesheet" type="text/css" />
+    <link href="/stylesheets/tailwind.css" rel="stylesheet" type="text/css" />
+  </head>
+  <body class="overflow-hidden">
+    <!-- Match ts/components/App.tsx -->
+    <div id="app-container">
+      <div class="app-loading-screen app-loading-screen--before-app-load">
+        <div class="module-title-bar-drag-area"></div>
+
+        <div
+          class="module-splash-screen__logo module-splash-screen__logo--128"
+        ></div>
+        <div class="dot-container">
+          <span class="dot"></span>
+          <span class="dot"></span>
+          <span class="dot"></span>
+        </div>
+        <div class="message-placeholder"></div>
+      </div>
+    </div>
+
+    <!-- boot.web.ts fetches /api/boot, then imports app.js, then calls window.startApp() -->
+    <script type="module" src="/bundles-web/boot.js"></script>
+  </body>
+</html>

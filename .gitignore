@@ -49,3 +49,6 @@ ts/protobuf/*.d.ts
 /.zed
 *.sublime*
 *.map
+
+# signal-web browser bundles (build output)
+bundles-web/

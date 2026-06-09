@@ -40,17 +40,23 @@ class IpcRendererShim {
   #subscriptions = new Map<string, Map<IpcListener, () => void>>();
 
   async invoke(channel: string, ...args: Array<unknown>): Promise<unknown> {
-    if (channel === SQL_READ_KEY) {
+    // ts/sql/channels.preload.ts expects the { ok, value | error } envelope
+    // that app/sql_channel.main.ts produces; reproduce it here. The v8
+    // serialize/deserialize on its side is shimmed to identity, so `value`
+    // is the plain result and `error` a revived Error.
+    if (channel === SQL_READ_KEY || channel === SQL_WRITE_KEY) {
+      const ns = channel === SQL_READ_KEY ? 'sql-read' : 'sql-write';
       const [name, sqlArgs] = args;
-      return bridge.invoke('sql-read', String(name), sqlArgs as Array<unknown>);
-    }
-    if (channel === SQL_WRITE_KEY) {
-      const [name, sqlArgs] = args;
-      return bridge.invoke(
-        'sql-write',
-        String(name),
-        sqlArgs as Array<unknown>
-      );
+      try {
+        const value = await bridge.invoke(
+          ns,
+          String(name),
+          sqlArgs as Array<unknown>
+        );
+        return { ok: true, value };
+      } catch (error) {
+        return { ok: false, error };
+      }
     }
     return bridge.invoke('ipc', channel, args);
   }
@@ -201,6 +207,21 @@ export const nativeImage = {
 export const ipcMain = undefined;
 export const app = undefined;
 
+// electron.net is used in ts/util/dns.node.ts for custom DNS resolution.
+// In the browser, this is not supported; code should fall back to the normal path.
+export const net = {
+  resolveHost: (_hostname: string, _options?: unknown): Promise<{ addresses: Array<string> }> => {
+    return Promise.reject(
+      new Error('electron.net.resolveHost() not available in browser; use bridge DNS path')
+    );
+  },
+  request: (): never => {
+    throw new Error('electron.net.request() not available in browser');
+  },
+  isOnline: () => (typeof navigator !== 'undefined' ? navigator.onLine : true),
+  online: typeof navigator !== 'undefined' ? navigator.onLine : true,
+};
+
 export default {
   ipcRenderer,
   contextBridge,
@@ -210,4 +231,5 @@ export default {
   webUtils,
   crashReporter,
   nativeImage,
+  net,
 };

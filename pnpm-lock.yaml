@@ -87,9 +87,15 @@ importers:
       '@signalapp/windows-ucv':
         specifier: 1.0.1
         version: 1.0.1
+      '@types/ws':
+        specifier: 8.18.1
+        version: 8.18.1
       google-libphonenumber:
         specifier: 3.2.44
         version: 3.2.44
+      ws:
+        specifier: ^8.18.0
+        version: 8.18.0(bufferutil@4.0.9)(utf-8-validate@5.0.10)
     devDependencies:
       '@babel/core':
         specifier: 7.29.0
@@ -154,6 +160,12 @@ importers:
       '@napi-rs/canvas':
         specifier: 0.1.61
         version: 0.1.61(patch_hash=d232c1154bffd88fa8df40fc91dc36098b29aba725d826c24ce74cfac7803919)
+      '@noble/ciphers':
+        specifier: 2.2.0
+        version: 2.2.0
+      '@noble/hashes':
+        specifier: 2.2.0
+        version: 2.2.0
       '@popperjs/core':
         specifier: 2.11.8
         version: 2.11.8
@@ -442,6 +454,9 @@ importers:
       eslint-plugin-better-tailwindcss:
         specifier: 4.5.0
         version: 4.5.0(eslint@10.4.0(jiti@2.7.0))(oxlint@1.65.0(oxlint-tsgolint@0.22.1))(tailwindcss@4.3.0)(typescript@6.0.3)
+      events:
+        specifier: 3.3.0
+        version: 3.3.0
       execa:
         specifier: 9.6.1
         version: 9.6.1
@@ -559,9 +574,15 @@ importers:
       p-timeout:
         specifier: 7.0.1
         version: 7.0.1
+      pako:
+        specifier: 2.1.0
+        version: 2.1.0
       parsecurrency:
         specifier: 1.1.1
         version: 1.1.1
+      path-browserify:
+        specifier: 1.0.1
+        version: 1.0.1
       pe-library:
         specifier: 2.0.1
         version: 2.0.1
@@ -628,6 +649,9 @@ importers:
       read-last-lines:
         specifier: 1.8.0
         version: 1.8.0
+      readable-stream:
+        specifier: 4.7.0
+        version: 4.7.0
       redux:
         specifier: 5.0.1
         version: 5.0.1
@@ -670,6 +694,9 @@ importers:
       storybook:
         specifier: 8.4.4
         version: 8.4.4(bufferutil@4.0.9)(prettier@3.8.3)(utf-8-validate@5.0.10)
+      string_decoder:
+        specifier: 1.3.0
+        version: 1.3.0
       style-loader:
         specifier: 4.0.0
         version: 4.0.0(webpack@5.96.1(@swc/core@1.10.16(@swc/helpers@0.5.15))(esbuild@0.24.0))
@@ -1916,6 +1943,14 @@ packages:
     peerDependencies:
       '@emnapi/core': ^1.7.1
       '@emnapi/runtime': ^1.7.1
+
+  '@noble/ciphers@2.2.0':
+    resolution: {integrity: sha512-Z6pjIZ/8IJcCGzb2S/0Px5J81yij85xASuk1teLNeg75bfT07MV3a/O2Mtn1I2se43k3lkVEcFaR10N4cgQcZA==}
+    engines: {node: '>= 20.19.0'}
+
+  '@noble/hashes@2.2.0':
+    resolution: {integrity: sha512-IYqDGiTXab6FniAgnSdZwgWbomxpy9FtYvLKs7wCUs2a8RkITG+DFGO1DM9cr+E3/RgADRpFjrKVaJ1z6sjtEg==}
+    engines: {node: '>= 20.19.0'}
 
   '@nodelib/fs.scandir@2.1.5':
     resolution: {integrity: sha512-vq24Bq3ym5HEQm2NKCr3yXDwjc7vTsEThRDnkp2DK9p1uqLR+DHurm/NOTo0KG7HYHU7eppKZj3MyqYuMBf62g==}
@@ -4719,6 +4754,9 @@ packages:
 
   '@types/write-file-atomic@4.0.3':
     resolution: {integrity: sha512-qdo+vZRchyJIHNeuI1nrpsLw+hnkgqP/8mlaN6Wle/NKhydHmUN9l4p3ZE8yP90AJNJW4uB8HQhedb4f1vNayQ==}
+
+  '@types/ws@8.18.1':
+    resolution: {integrity: sha512-ThVF6DCVhA8kUGy+aazFQ4kXQ7E1Ty7A3ypFOe0IcJV8O/M511G99AW24irKrW56Wt44yG9+ij8FaqoBGkuBXg==}
 
   '@types/yargs-parser@21.0.3':
     resolution: {integrity: sha512-I4q9QU9MQv4oEOz4tAHJtNz1cwuLxn2F3xcc2iV5WdqLPpUnj30aUuxt1mAxYTG+oe8CZMV/+6rU4S4gRDzqtQ==}
@@ -8319,6 +8357,9 @@ packages:
     resolution: {integrity: sha512-q/R5GrMek0vzgoomq6rm9OX+3PQve8sLwTirmK30YB3Cu0Bbt9OX9M/SIUnroN5BGJkzwGsFwDaRGD9EwBOlCA==}
     engines: {node: '>=4'}
 
+  pako@2.1.0:
+    resolution: {integrity: sha512-w+eufiZ1WuJYgPXbV/PO3NCMEc3xqylkKHzp8bxp1uW4qaSNQUkwmLLEc3kKsfz8lpV1F8Ht3U1Cm+9Srog2ug==}
+
   param-case@3.0.4:
     resolution: {integrity: sha512-RXlj7zCYokReqWpOPH9oYivUzLYZ5vAPIfEmCTNViosC78F8F0H9y7T7gG2M39ymgutxF5gcFEsyZQSph9Bp3A==}
 
@@ -11578,6 +11619,10 @@ snapshots:
       '@tybys/wasm-util': 0.10.1
     optional: true
 
+  '@noble/ciphers@2.2.0': {}
+
+  '@noble/hashes@2.2.0': {}
+
   '@nodelib/fs.scandir@2.1.5':
     dependencies:
       '@nodelib/fs.stat': 2.0.5
@@ -14724,6 +14769,10 @@ snapshots:
       '@types/node': 24.12.0
 
   '@types/write-file-atomic@4.0.3':
+    dependencies:
+      '@types/node': 24.12.0
+
+  '@types/ws@8.18.1':
     dependencies:
       '@types/node': 24.12.0
 
@@ -18961,6 +19010,8 @@ snapshots:
       registry-auth-token: 3.4.0
       registry-url: 3.1.0
       semver: 5.7.2
+
+  pako@2.1.0: {}
 
   param-case@3.0.4:
     dependencies:
