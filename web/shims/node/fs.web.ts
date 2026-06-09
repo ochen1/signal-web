@@ -2,13 +2,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 /**
- * Browser shim for node:fs. All operations throw SignalWebFsUnsupported
- * except existsSync() which returns false.
+ * Browser shim for node:fs.
  *
- * Attachment file ops are handled server-side via the fs bridge namespace;
- * this shim is only reached for code paths that try to use fs directly in
- * the renderer.
+ * The operations Signal actually uses against the user-data dir in the
+ * renderer — streaming a link-and-sync backup to/from disk, plus the
+ * surrounding stat/ensure/unlink — are bridged to the server's real
+ * filesystem via the `fs` namespace (see web/server/fs.node.ts). Bytes
+ * stream chunk-by-chunk so multi-hundred-MB archives never sit in memory.
+ *
+ * Synchronous fs APIs cannot be bridged (the bridge is async); they remain
+ * stubs. existsSync returns false so callers take their "missing" path.
  */
+
+import { Readable, Writable } from 'readable-stream';
+
+import { bridge } from '../../bridge/client.web.ts';
 
 function unsupported(fn: string): never {
   throw Object.assign(new Error(`SignalWebFsUnsupported: ${fn}`), {
@@ -18,6 +26,12 @@ function unsupported(fn: string): never {
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const stub = (name: string) => (..._args: Array<any>): never => unsupported(name);
+
+function fs(method: string, args: ReadonlyArray<unknown>): Promise<unknown> {
+  return bridge.invoke('fs', method, args);
+}
+
+// ---- sync APIs: cannot be bridged ----
 
 export function existsSync(_path: string): boolean {
   return false;
@@ -50,6 +64,8 @@ export const readlinkSync = stub('readlinkSync');
 export const realpathSync = stub('realpathSync');
 export const mkdtempSync = stub('mkdtempSync');
 
+// ---- async APIs (callback form is rarely used; bridge the promise form) ----
+
 export const readFile = stub('readFile');
 export const writeFile = stub('writeFile');
 export const unlink = stub('unlink');
@@ -81,12 +97,124 @@ export const watchFile = stub('watchFile');
 export const unwatchFile = stub('unwatchFile');
 export const statfs = stub('statfs');
 
-export function createReadStream(_path: unknown, _options?: unknown): never {
-  return unsupported('createReadStream');
+// ---- bridged streaming I/O ----
+
+type StatResult = { size: number; isFile: boolean; mtimeMs: number } | null;
+
+class BridgeWriteStream extends Writable {
+  #handle: number | undefined;
+  #open: Promise<number>;
+
+  constructor(path: string, options?: { flags?: string; start?: number }) {
+    super();
+    this.#open = fs('openWrite', [
+      path,
+      { flags: options?.flags ?? 'w', start: options?.start },
+    ]).then(id => {
+      this.#handle = id as number;
+      return this.#handle;
+    });
+    this.#open.catch(error => this.destroy(error as Error));
+  }
+
+  // readable-stream typings are loose here; match node's _write shape.
+  override _write(
+    chunk: Uint8Array | string,
+    _encoding: string,
+    callback: (error?: Error | null) => void
+  ): void {
+    this.#open
+      .then(handle =>
+        fs('write', [
+          handle,
+          typeof chunk === 'string' ? new TextEncoder().encode(chunk) : chunk,
+        ])
+      )
+      .then(() => callback(), err => callback(err as Error));
+  }
+
+  override _final(callback: (error?: Error | null) => void): void {
+    this.#open
+      .then(handle => fs('closeWrite', [handle]))
+      .then(() => callback(), err => callback(err as Error));
+  }
+
+  override _destroy(
+    error: Error | null,
+    callback: (error?: Error | null) => void
+  ): void {
+    if (this.#handle != null) {
+      void fs('closeWrite', [this.#handle]).catch(() => undefined);
+    }
+    callback(error);
+  }
 }
 
-export function createWriteStream(_path: unknown, _options?: unknown): never {
-  return unsupported('createWriteStream');
+class BridgeReadStream extends Readable {
+  #handle: number | undefined;
+  #open: Promise<number>;
+  #reading = false;
+
+  constructor(path: string, options?: { start?: number; end?: number }) {
+    super();
+    this.#open = fs('openRead', [
+      path,
+      { start: options?.start, end: options?.end },
+    ]).then(result => {
+      this.#handle = (result as { handle: number }).handle;
+      return this.#handle;
+    });
+    this.#open.catch(error => this.destroy(error as Error));
+  }
+
+  override _read(): void {
+    if (this.#reading) {
+      return;
+    }
+    this.#reading = true;
+    this.#open
+      .then(handle => fs('read', [handle]))
+      .then(result => {
+        this.#reading = false;
+        const chunk = (result as { chunk: Uint8Array | null }).chunk;
+        if (chunk == null) {
+          this.push(null);
+        } else {
+          // Keep pulling while the consumer wants more.
+          if (this.push(chunk)) {
+            this._read();
+          }
+        }
+      })
+      .catch(error => {
+        this.#reading = false;
+        this.destroy(error as Error);
+      });
+  }
+
+  override _destroy(
+    error: Error | null,
+    callback: (error?: Error | null) => void
+  ): void {
+    if (this.#handle != null) {
+      void fs('closeRead', [this.#handle]).catch(() => undefined);
+    }
+    callback(error);
+  }
+}
+
+export function createReadStream(
+  path: string,
+  options?: { start?: number; end?: number }
+): Readable {
+  return new BridgeReadStream(path, options);
+}
+
+export function createWriteStream(
+  path: string,
+  options?: { flags?: string; start?: number }
+): Writable {
+  return new BridgeWriteStream(path, options);
 }
 
 export const constants = {
@@ -96,23 +224,63 @@ export const constants = {
   X_OK: 1,
 };
 
+function makeStat(result: StatResult): {
+  size: number;
+  isFile: () => boolean;
+  isDirectory: () => boolean;
+  mtimeMs: number;
+} {
+  if (result == null) {
+    const err = new Error('ENOENT') as NodeJS.ErrnoException;
+    err.code = 'ENOENT';
+    throw err;
+  }
+  return {
+    size: result.size,
+    mtimeMs: result.mtimeMs,
+    isFile: () => result.isFile,
+    isDirectory: () => !result.isFile,
+  };
+}
+
 export const promises = {
   statfs: stub('promises.statfs'),
-  readFile: stub('promises.readFile'),
-  writeFile: stub('promises.writeFile'),
-  unlink: stub('promises.unlink'),
-  mkdir: stub('promises.mkdir'),
+  async readFile(path: string): Promise<Uint8Array> {
+    return fs('readFile', [path]) as Promise<Uint8Array>;
+  },
+  async writeFile(path: string, data: Uint8Array | string): Promise<void> {
+    await fs('writeFile', [path, data]);
+  },
+  async unlink(path: string): Promise<void> {
+    await fs('unlink', [path]);
+  },
+  async mkdir(path: string): Promise<void> {
+    await fs('mkdir', [path]);
+  },
   readdir: stub('promises.readdir'),
-  stat: stub('promises.stat'),
+  async stat(path: string): Promise<ReturnType<typeof makeStat>> {
+    return makeStat((await fs('stat', [path])) as StatResult);
+  },
   lstat: stub('promises.lstat'),
-  rename: stub('promises.rename'),
+  async rename(from: string, to: string): Promise<void> {
+    await fs('rename', [from, to]);
+  },
   copyFile: stub('promises.copyFile'),
   appendFile: stub('promises.appendFile'),
   chmod: stub('promises.chmod'),
   rmdir: stub('promises.rmdir'),
-  rm: stub('promises.rm'),
+  async rm(path: string): Promise<void> {
+    await fs('rm', [path]);
+  },
   open: stub('promises.open'),
-  access: stub('promises.access'),
+  async access(path: string): Promise<void> {
+    const result = (await fs('stat', [path])) as StatResult;
+    if (result == null) {
+      const err = new Error('ENOENT') as NodeJS.ErrnoException;
+      err.code = 'ENOENT';
+      throw err;
+    }
+  },
   symlink: stub('promises.symlink'),
   readlink: stub('promises.readlink'),
   realpath: stub('promises.realpath'),

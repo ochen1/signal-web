@@ -100,8 +100,10 @@ Verified working (Chrome, June 2026):
 
 - 🚫 Calls (voice/video) are stubbed out (`@signalapp/ringrtc` is native).
 - 🚫 Spellcheck, tray icon, OS notification actions, auto-update: N/A.
-- ⚠️ Attachment upload/download streaming is not yet bridged (the `fs`
-  namespace is minimal); linking + text messaging flows are the focus.
+- ✅ **Filesystem bridge**: the link-and-sync backup archive streams
+  CDN → browser → server disk → DB through a handle-based `fs` namespace
+  (chunked, with backpressure); general attachment streaming reuses the
+  same primitives.
 - ⚠️ One browser profile ↔ one server data dir, like one desktop install.
 - See docs/web/ARCHITECTURE.md "Known v1 limitations" for the full list.
 

@@ -11,10 +11,11 @@
  * fs shim namespace crashes at import time otherwise.
  */
 
-function unsupported(name: string): (...args: Array<unknown>) => never {
-  return () => {
-    throw new Error(`SignalWebFsUnsupported: fs-extra.${name}`);
-  };
+import { bridge } from '../bridge/client.web.ts';
+import nodeFs from './node/fs.web.ts';
+
+function bridgeFs(method: string, args: ReadonlyArray<unknown>): Promise<unknown> {
+  return bridge.invoke('fs', method, args);
 }
 
 function asyncUnsupported(name: string): (...args: Array<unknown>) => Promise<never> {
@@ -23,46 +24,64 @@ function asyncUnsupported(name: string): (...args: Array<unknown>) => Promise<ne
   };
 }
 
-export const exists = async (_path: string): Promise<boolean> => false;
-export const pathExists = async (_path: string): Promise<boolean> => false;
+function unsupported(name: string): (...args: Array<unknown>) => never {
+  return () => {
+    throw new Error(`SignalWebFsUnsupported: fs-extra.${name}`);
+  };
+}
+
+export const exists = async (path: string): Promise<boolean> =>
+  Boolean(await bridgeFs('exists', [path]));
+export const pathExists = exists;
 export const pathExistsSync = (_path: string): boolean => false;
 export const existsSync = (_path: string): boolean => false;
 
-export const ensureFile = asyncUnsupported('ensureFile');
-export const ensureDir = asyncUnsupported('ensureDir');
-export const mkdirp = asyncUnsupported('mkdirp');
-export const mkdirs = asyncUnsupported('mkdirs');
-export const mkdir = asyncUnsupported('mkdir');
+export const ensureFile = async (path: string): Promise<void> => {
+  await bridgeFs('ensureFile', [path]);
+};
+export const ensureDir = async (path: string): Promise<void> => {
+  await bridgeFs('mkdir', [path]);
+};
+export const mkdirp = ensureDir;
+export const mkdirs = ensureDir;
+export const mkdir = ensureDir;
+export const remove = async (path: string): Promise<void> => {
+  await bridgeFs('rm', [path]);
+};
+export const rm = remove;
+export const unlink = async (path: string): Promise<void> => {
+  await bridgeFs('unlink', [path]);
+};
+export const rename = async (from: string, to: string): Promise<void> => {
+  await bridgeFs('rename', [from, to]);
+};
+export const readFile = nodeFs.promises.readFile;
+export const writeFile = nodeFs.promises.writeFile;
+export const stat = nodeFs.promises.stat;
+export const access = nodeFs.promises.access;
+export const createReadStream = nodeFs.createReadStream;
+export const createWriteStream = nodeFs.createWriteStream;
+
 export const copy = asyncUnsupported('copy');
 export const copyFile = asyncUnsupported('copyFile');
 export const move = asyncUnsupported('move');
-export const remove = asyncUnsupported('remove');
-export const rm = asyncUnsupported('rm');
-export const unlink = asyncUnsupported('unlink');
 export const emptyDir = asyncUnsupported('emptyDir');
 export const outputFile = asyncUnsupported('outputFile');
-export const readFile = asyncUnsupported('readFile');
-export const writeFile = asyncUnsupported('writeFile');
 export const appendFile = asyncUnsupported('appendFile');
 export const readJson = asyncUnsupported('readJson');
 export const writeJson = asyncUnsupported('writeJson');
 export const outputJson = asyncUnsupported('outputJson');
-export const stat = asyncUnsupported('stat');
 export const lstat = asyncUnsupported('lstat');
 export const fstat = asyncUnsupported('fstat');
 export const readdir = asyncUnsupported('readdir');
-export const rename = asyncUnsupported('rename');
 export const open = asyncUnsupported('open');
 export const close = asyncUnsupported('close');
-export const access = asyncUnsupported('access');
 export const chmod = asyncUnsupported('chmod');
 export const realpath = asyncUnsupported('realpath');
 export const symlink = asyncUnsupported('symlink');
 export const link = asyncUnsupported('link');
 export const utimes = asyncUnsupported('utimes');
 export const truncate = asyncUnsupported('truncate');
-export const createReadStream = unsupported('createReadStream');
-export const createWriteStream = unsupported('createWriteStream');
 export const statSync = unsupported('statSync');
 export const readFileSync = unsupported('readFileSync');
 export const writeFileSync = unsupported('writeFileSync');
@@ -74,17 +93,7 @@ export const constants = {
   W_OK: 2,
   X_OK: 1,
 };
-export const promises = {
-  readFile: asyncUnsupported('promises.readFile'),
-  writeFile: asyncUnsupported('promises.writeFile'),
-  stat: asyncUnsupported('promises.stat'),
-  mkdir: asyncUnsupported('promises.mkdir'),
-  readdir: asyncUnsupported('promises.readdir'),
-  unlink: asyncUnsupported('promises.unlink'),
-  rename: asyncUnsupported('promises.rename'),
-  access: asyncUnsupported('promises.access'),
-  open: asyncUnsupported('promises.open'),
-};
+export const promises = nodeFs.promises;
 
 export default {
   exists,
