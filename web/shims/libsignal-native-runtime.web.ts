@@ -200,51 +200,6 @@ function hasCallbackObject(args: ReadonlyArray<unknown>): boolean {
   });
 }
 
-/**
- * The native handle registry lives in the bridge server's memory. If the
- * server restarts, every handle the browser still holds becomes invalid —
- * surfacing as "failed to downcast" / "Unknown native handle". The session
- * can't recover in place (the Net/asyncRuntime objects are gone), so reload
- * once to rebuild everything against the fresh server. Guarded so a genuine
- * persistent failure can't loop.
- */
-const RELOAD_FLAG = '__signal_web_stale_handle_reload__';
-let clearedReloadFlag = false;
-function noteNativeSuccess(): void {
-  // Once the fresh session makes a successful native call, drop the guard so
-  // a later server restart can self-heal again.
-  if (!clearedReloadFlag && typeof window !== 'undefined') {
-    clearedReloadFlag = true;
-    try {
-      sessionStorage.removeItem(RELOAD_FLAG);
-    } catch {
-      // ignore
-    }
-  }
-}
-function maybeReloadOnStaleHandle(error: unknown): void {
-  const message = error instanceof Error ? error.message : String(error);
-  if (
-    !/failed to downcast|Unknown native handle|JsBox</i.test(message) ||
-    typeof window === 'undefined'
-  ) {
-    return;
-  }
-  try {
-    if (sessionStorage.getItem(RELOAD_FLAG)) {
-      return; // already reloaded once this session; don't loop
-    }
-    sessionStorage.setItem(RELOAD_FLAG, '1');
-    // eslint-disable-next-line no-console
-    console.warn(
-      'libsignal bridge: stale native handle (server restarted?) — reloading'
-    );
-    window.location.reload();
-  } catch {
-    // sessionStorage unavailable; skip
-  }
-}
-
 export function nativeCall(method: string, args: ReadonlyArray<unknown>): unknown {
   let kind = getManifest()[method] ?? 'sync';
 
@@ -266,11 +221,9 @@ export function nativeCall(method: string, args: ReadonlyArray<unknown>): unknow
     return bridge
       .invoke('native', method, prepared)
       .then(value => {
-        noteNativeSuccess();
         return reviveIncoming(value);
       })
       .catch(error => {
-        maybeReloadOnStaleHandle(error);
         throw reviveError(error, method);
       });
   }
@@ -280,10 +233,8 @@ export function nativeCall(method: string, args: ReadonlyArray<unknown>): unknow
   );
   try {
     const result = reviveIncoming(bridge.syncCall(method, prepared));
-    noteNativeSuccess();
     return result;
   } catch (error) {
-    maybeReloadOnStaleHandle(error);
     throw reviveError(error, method);
   }
 }
