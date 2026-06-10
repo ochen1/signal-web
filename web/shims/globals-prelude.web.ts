@@ -20,6 +20,24 @@ if (!('Buffer' in globalThis)) {
   (globalThis as unknown as Record<string, unknown>).Buffer = Buffer;
 }
 
+// buffer@6.0.3 ships the capital-I BigUint methods (readBigUInt64BE, …) but
+// not Node's lowercase aliases (readBigUint64BE, …), which Signal's byte
+// helpers call. Backfill them on the prototype.
+{
+  const proto = Buffer.prototype as unknown as Record<string, unknown>;
+  const aliases: Array<[string, string]> = [
+    ['readBigUint64BE', 'readBigUInt64BE'],
+    ['readBigUint64LE', 'readBigUInt64LE'],
+    ['writeBigUint64BE', 'writeBigUInt64BE'],
+    ['writeBigUint64LE', 'writeBigUInt64LE'],
+  ];
+  for (const [lower, upper] of aliases) {
+    if (typeof proto[lower] !== 'function' && typeof proto[upper] === 'function') {
+      proto[lower] = proto[upper];
+    }
+  }
+}
+
 // process
 if (!('process' in globalThis) || (globalThis as unknown as Record<string, unknown>).process == null) {
   (globalThis as unknown as Record<string, unknown>).process = processShim;
