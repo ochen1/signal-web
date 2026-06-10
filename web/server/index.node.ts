@@ -34,6 +34,7 @@ import { initializeSQL, sqlCall, closeSQL } from './sql.node.ts';
 import { invokeNative, releaseHandles, handleCallbackResponse, initNative } from './native.node.ts';
 import { initIpc, handleIpcInvoke, warnSendOnce, setRemoveDbFn } from './ipc.node.ts';
 import { initFs, handleFsCall } from './fs.node.ts';
+import { initAttachments, handleAttachmentRequest } from './attachments.node.ts';
 import { initOptionalResources } from './optionalResources.node.ts';
 import { handleProxyRequest } from './proxy.node.ts';
 import { registerSession, pushToAll, sendInitialPushes } from './push.node.ts';
@@ -337,6 +338,16 @@ async function handleHttpRequest(
     return;
   }
 
+  // /api/attachment/v{1,2}/… — decrypt + serve attachments over HTTP so the
+  // browser can load images/video (no `attachment://` scheme support).
+  if (
+    (req.method === 'GET' || req.method === 'HEAD') &&
+    pathname.startsWith('/api/attachment/')
+  ) {
+    await handleAttachmentRequest(req, res, url);
+    return;
+  }
+
   // /api/proxy?url=… — allowlisted forwarder for CORS-blocked Signal hosts
   if (pathname === '/api/proxy') {
     const target = url.searchParams.get('url');
@@ -367,6 +378,7 @@ export async function startServer(): Promise<http.Server> {
   // Init subsystems
   initIpc(DATA_DIR);
   initFs(DATA_DIR);
+  initAttachments(DATA_DIR);
   initOptionalResources(REPO_ROOT, DATA_DIR);
   await initNative();
   await initializeSQL(DATA_DIR, PKG_VERSION);

@@ -217,6 +217,10 @@ aliasEntries['react-devtools-core'] = shim('inert.web.ts');
 const FILE_REMAPS: Array<[suffix: string, target: string]> = [
   // file-based pino log rotation → console + ring buffer
   ['util/rotatingPinoDest.node.ts', shim('rotating-pino-dest.web.ts')],
+  // attachment:// URL builder → relative /api/attachment HTTP URL builder.
+  // Suffix is the bare filename (no `util/`) because sibling modules import it
+  // as `./getLocalAttachmentUrl.std.ts`.
+  ['getLocalAttachmentUrl.std.ts', shim('getLocalAttachmentUrl.web.ts')],
 ];
 
 const fileRemapPlugin = {

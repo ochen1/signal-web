@@ -33,14 +33,18 @@ import {
 import { dirname, join, resolve, sep } from 'node:path';
 import type { ReadStream, WriteStream } from 'node:fs';
 
+// Must match app/attachments.node.ts (the dirs the renderer actually writes
+// to via ts/util/basePaths.preload.ts), which use the `.noindex` suffix.
 const ATTACHMENT_DIRS = [
   'attachments.noindex',
   'attachments.noindex/attachment-downloads',
   'temp',
-  'drafts',
-  'stickers',
-  'downloads',
-  'avatars',
+  'drafts.noindex',
+  'stickers.noindex',
+  'downloads.noindex',
+  'avatars.noindex',
+  'badges.noindex',
+  'megaphones.noindex',
   'profileAvatars',
   'groupAvatars',
   'badgeImages',
@@ -129,13 +133,13 @@ export async function handleFsCall(
     case 'getTempPath':
       return join(_dataDir, 'temp');
     case 'getDraftPath':
-      return join(_dataDir, 'drafts');
+      return join(_dataDir, 'drafts.noindex');
     case 'getStickerPath':
-      return join(_dataDir, 'stickers');
+      return join(_dataDir, 'stickers.noindex');
     case 'getDownloadsPath':
-      return join(_dataDir, 'downloads');
+      return join(_dataDir, 'downloads.noindex');
     case 'getAvatarPath':
-      return join(_dataDir, 'avatars');
+      return join(_dataDir, 'avatars.noindex');
     case 'getBadgeImagePath':
       return join(_dataDir, 'badgeImages');
 

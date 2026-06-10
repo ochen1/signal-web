@@ -81,6 +81,74 @@ continuously; in the smoke test `process.exit()` is called after tests complete.
 
 ---
 
+### 8. Attachment HTTP serving (`attachment://` → `/api/attachment`)
+
+**Problem**: Signal addresses images/attachments with a custom `attachment://`
+URL scheme served by an Electron `protocol.handle` in
+`app/attachment_channel.main.ts`. Browsers can't fetch a custom scheme
+(`net::ERR_UNKNOWN_URL_SCHEME`), and that file imports `electron`
+(`ipcMain`/`protocol`) at module scope, so it must never enter the server
+import graph.
+
+**Workaround**: `web/server/attachments.node.ts` is a fresh port of the
+protocol handler written against Node `http` (not Electron). It imports ONLY
+`decryptAttachmentV2ToSink` (ts/AttachmentCrypto.node.ts — verified clean of
+electron, transitively) and `isPathInside` (ts/util/isPathInside.node.ts). The
+renderer is patched via a FILE_REMAPS alias (rolldown.web.config.ts, suffix
+`getLocalAttachmentUrl.std.ts` → `web/shims/getLocalAttachmentUrl.web.ts`) to
+emit relative `/api/attachment/v{1,2}/<encoded path>?...` URLs instead of
+`attachment://`. Upstream is untouched (desktop still uses `attachment://`).
+
+**Simplifications** (also documented at the top of attachments.node.ts):
+- *Range handling*: encrypted (v2) attachments are decrypted fully into memory
+  once, then the requested byte range is sliced from the buffer (206 +
+  Content-Range). Desktop streams via `@indutny/range-finder`; buffering is
+  simpler and correct, and attachments are small. v1 plaintext files stream
+  off disk with `createReadStream({ start, end })` (no buffering).
+- *`download` disposition*: treated as an ordinary already-on-disk encrypted
+  attachment (`type: 'local'`, no incremental-MAC/growing-file validation of
+  in-progress downloads). Viewing a completed download works; a
+  partially-written one may 500 until it finishes.
+- *Path traversal*: the WHATWG URL parser normalizes `..`/`.`/`%2e` out of the
+  pathname before the handler runs, so traversal via the URL path is
+  structurally impossible (degrades to 404). `isPathInside` remains as
+  defense-in-depth.
+
+**Suffix-match subtlety**: the FILE_REMAPS suffix is the bare filename
+`getLocalAttachmentUrl.std.ts` (NOT `util/getLocalAttachmentUrl.std.ts`),
+because sibling modules in `ts/util/` import it as
+`./getLocalAttachmentUrl.std.ts`, which would not match a `util/`-prefixed
+suffix and would leave the upstream `attachment://` builder in the bundle.
+
+**Disposition → dir mapping** (matches `app/attachments.node.ts`, i.e. the
+renderer's real on-disk layout via `ts/util/basePaths.preload.ts`, which uses
+`.noindex` suffixes):
+
+| disposition | dir |
+| ----------- | --- |
+| attachment  | `attachments.noindex` |
+| avatarData  | `avatars.noindex` |
+| sticker     | `stickers.noindex` |
+| draft       | `drafts.noindex` |
+| download    | `downloads.noindex` |
+| temporary   | `temp` |
+
+`web/server/fs.node.ts` was corrected to create these `.noindex` dirs (it
+previously created bare `drafts`/`stickers`/`downloads`/`avatars`, which were
+never written to) and its `getDraftPath`/`getStickerPath`/`getDownloadsPath`/
+`getAvatarPath` now return the `.noindex` paths so both subsystems agree.
+
+**Files affected**: `web/server/attachments.node.ts` (new),
+`web/shims/getLocalAttachmentUrl.web.ts` (new),
+`web/server/index.node.ts` (route + init), `web/server/fs.node.ts` (dir
+alignment), `rolldown.web.config.ts` (FILE_REMAPS entry). No upstream `ts/**`
+file modified.
+
+**Files affected (electron avoidance)**: server reads attachments without
+touching `app/attachment_channel.main.ts`.
+
+---
+
 ## IPC Channel Behavior
 
 ### Settings Channels
