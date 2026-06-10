@@ -12,6 +12,7 @@ import { sha1, md5 } from '@noble/hashes/legacy.js';
 import { hmac } from '@noble/hashes/hmac.js';
 import { gcm, ctr, cbc } from '@noble/ciphers/aes.js';
 import { Buffer } from 'buffer';
+import { Transform } from 'readable-stream';
 
 // Re-export webcrypto for code that does `const { webcrypto } = require('crypto')`
 export const webcrypto = globalThis.crypto;
@@ -192,94 +193,139 @@ export function timingSafeEqual(a: Uint8Array, b: Uint8Array): boolean {
   return diff === 0;
 }
 
-// Cipher/decipher shims using @noble/ciphers
-class CipherShim {
+// Cipher/decipher shims using @noble/ciphers.
+//
+// These extend Transform so they work both ways Signal uses them:
+//   - directly: cipher.update(buf); cipher.final()
+//   - as a pipeline stage: pipeline(src, createDecipheriv(...), dst)
+// @noble's AES is one-shot (GCM needs the whole input + tag for the auth
+// check), so we buffer all input and run the cipher on flush. For a
+// self-hosted single-user tool this in-memory cost is acceptable.
+function toBytes(data: Buffer | Uint8Array | string): Uint8Array {
+  if (typeof data === 'string') {
+    return new TextEncoder().encode(data);
+  }
+  return data instanceof Uint8Array
+    ? data
+    : new Uint8Array(
+        (data as Buffer).buffer,
+        (data as Buffer).byteOffset,
+        (data as Buffer).byteLength
+      );
+}
+
+class CipherShim extends Transform {
   protected _algorithm: string;
   protected _key: Uint8Array;
   protected _iv: Uint8Array;
   protected _chunks: Array<Uint8Array> = [];
   protected _authTagLength: number;
+  protected _encrypt = true;
+  protected _authTag: Uint8Array | undefined;
+  #computedTag: Uint8Array | undefined;
 
   constructor(algorithm: string, key: Buffer | Uint8Array, iv: Buffer | Uint8Array) {
+    super();
     this._algorithm = algorithm.toLowerCase();
-    this._key = key instanceof Uint8Array ? key : new Uint8Array(key.buffer, key.byteOffset, key.byteLength);
-    this._iv = iv instanceof Uint8Array ? iv : new Uint8Array(iv.buffer, iv.byteOffset, iv.byteLength);
+    this._key = toBytes(key);
+    this._iv = toBytes(iv);
     this._authTagLength = 16;
   }
 
-  update(data: Buffer | Uint8Array | string, _inputEncoding?: string, _outputEncoding?: string): Buffer {
-    let bytes: Uint8Array;
-    if (typeof data === 'string') {
-      bytes = new TextEncoder().encode(data);
-    } else {
-      bytes = data instanceof Uint8Array ? data : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
-    }
-    this._chunks.push(bytes);
-    return Buffer.alloc(0);
-  }
-
-  final(_encoding?: string): Buffer {
+  #merged(): Uint8Array {
     const total = this._chunks.reduce((sum, c) => sum + c.length, 0);
     const merged = new Uint8Array(total);
     let off = 0;
-    for (const c of this._chunks) { merged.set(c, off); off += c.length; }
-
-    try {
-      if (this._algorithm === 'aes-256-gcm') {
-        const stream = gcm(this._key, this._iv);
-        return Buffer.from(stream.encrypt(merged));
-      } else if (this._algorithm === 'aes-256-ctr') {
-        const stream = ctr(this._key, this._iv);
-        return Buffer.from(stream.encrypt(merged));
-      } else if (this._algorithm === 'aes-256-cbc' || this._algorithm === 'aes-128-cbc') {
-        const stream = cbc(this._key, this._iv);
-        return Buffer.from(stream.encrypt(merged));
-      }
-    } catch (e) {
-      throw new Error(`crypto shim: cipher ${this._algorithm} failed: ${e}`);
+    for (const c of this._chunks) {
+      merged.set(c, off);
+      off += c.length;
     }
-    throw new Error(`crypto shim: unsupported cipher: ${this._algorithm}`);
+    return merged;
   }
 
-  setAutoPadding(_autoPadding?: boolean): this { return this; }
-}
-
-class DecipherShim extends CipherShim {
-  private _authTag: Uint8Array | undefined;
-
-  setAuthTag(tag: Buffer | Uint8Array): this {
-    this._authTag = tag instanceof Uint8Array ? tag : new Uint8Array(tag.buffer, tag.byteOffset, tag.byteLength);
-    return this;
-  }
-
-  final(_encoding?: string): Buffer {
-    const total = this._chunks.reduce((sum, c) => sum + c.length, 0);
-    const merged = new Uint8Array(total);
-    let off = 0;
-    for (const c of this._chunks) { merged.set(c, off); off += c.length; }
-
+  protected _process(): Buffer {
+    const merged = this.#merged();
     try {
       if (this._algorithm === 'aes-256-gcm') {
-        // For GCM: append the auth tag to ciphertext so noble can verify
+        const cipher = gcm(this._key, this._iv);
+        if (this._encrypt) {
+          // noble appends the 16-byte tag; split it so getAuthTag() works.
+          const out = cipher.encrypt(merged);
+          this.#computedTag = out.slice(out.length - this._authTagLength);
+          return Buffer.from(out.slice(0, out.length - this._authTagLength));
+        }
         let ciphertext = merged;
         if (this._authTag) {
           ciphertext = new Uint8Array(merged.length + this._authTag.length);
           ciphertext.set(merged);
           ciphertext.set(this._authTag, merged.length);
         }
-        const stream = gcm(this._key, this._iv);
-        return Buffer.from(stream.decrypt(ciphertext));
-      } else if (this._algorithm === 'aes-256-ctr') {
-        const stream = ctr(this._key, this._iv);
-        return Buffer.from(stream.decrypt(merged));
-      } else if (this._algorithm === 'aes-256-cbc' || this._algorithm === 'aes-128-cbc') {
-        const stream = cbc(this._key, this._iv);
-        return Buffer.from(stream.decrypt(merged));
+        return Buffer.from(cipher.decrypt(ciphertext));
+      }
+      if (this._algorithm === 'aes-256-ctr') {
+        const cipher = ctr(this._key, this._iv);
+        return Buffer.from(this._encrypt ? cipher.encrypt(merged) : cipher.decrypt(merged));
+      }
+      if (this._algorithm === 'aes-256-cbc' || this._algorithm === 'aes-128-cbc') {
+        const cipher = cbc(this._key, this._iv);
+        return Buffer.from(this._encrypt ? cipher.encrypt(merged) : cipher.decrypt(merged));
       }
     } catch (e) {
-      throw new Error(`crypto shim: decipher ${this._algorithm} failed: ${e}`);
+      throw new Error(`crypto shim: ${this._algorithm} failed: ${e}`);
     }
     throw new Error(`crypto shim: unsupported cipher: ${this._algorithm}`);
+  }
+
+  // --- direct API ---
+  update(data: Buffer | Uint8Array | string, _inputEncoding?: string, _outputEncoding?: string): Buffer {
+    this._chunks.push(toBytes(data));
+    return Buffer.alloc(0);
+  }
+
+  final(_encoding?: string): Buffer {
+    return this._process();
+  }
+
+  getAuthTag(): Buffer {
+    if (this.#computedTag == null) {
+      throw new Error('crypto shim: getAuthTag() before final()');
+    }
+    return Buffer.from(this.#computedTag);
+  }
+
+  setAuthTag(tag: Buffer | Uint8Array): this {
+    this._authTag = toBytes(tag);
+    return this;
+  }
+
+  setAutoPadding(_autoPadding?: boolean): this {
+    return this;
+  }
+
+  // --- stream API ---
+  override _transform(
+    chunk: Buffer | Uint8Array,
+    _enc: string,
+    cb: (err?: Error | null) => void
+  ): void {
+    this._chunks.push(toBytes(chunk));
+    cb();
+  }
+
+  override _flush(cb: (err?: Error | null) => void): void {
+    try {
+      this.push(this._process());
+      cb();
+    } catch (err) {
+      cb(err instanceof Error ? err : new Error(String(err)));
+    }
+  }
+}
+
+class DecipherShim extends CipherShim {
+  constructor(algorithm: string, key: Buffer | Uint8Array, iv: Buffer | Uint8Array) {
+    super(algorithm, key, iv);
+    this._encrypt = false;
   }
 }
 
