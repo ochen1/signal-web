@@ -185,6 +185,48 @@ function trace(...args: Array<unknown>): void {
   }
 }
 
+/**
+ * Decode a value RETURNED from a browser callback (cbres) for handoff to
+ * native. Mirrors decodeArg, except a WireHandle resolves to the bare
+ * external (`registry._nativeHandle`) rather than the `{ _nativeHandle }`
+ * wrapper used for function arguments: libsignal store callbacks hand back
+ * raw `_nativeHandle` externals (PrivateKey, SessionRecord, …).
+ */
+function decodeCallbackResult(value: unknown, depth = 0): unknown {
+  if (depth > 4 || value == null) {
+    return value;
+  }
+  if (value instanceof Uint8Array || Buffer.isBuffer(value)) {
+    return Buffer.isBuffer(value) ? value : Buffer.from(value);
+  }
+  if (Array.isArray(value)) {
+    return value.map(v => decodeCallbackResult(v, depth + 1));
+  }
+  if (isWireHandle(value)) {
+    const stored = _registry.get(value.__native_handle);
+    if (stored === undefined && !_registry.has(value.__native_handle)) {
+      throw new Error(`Unknown native handle: ${value.__native_handle}`);
+    }
+    // Unwrap to the raw external when we stored it via the Wrapper shape.
+    if (
+      stored != null &&
+      typeof stored === 'object' &&
+      '_nativeHandle' in (stored as Record<string, unknown>)
+    ) {
+      return (stored as { _nativeHandle: unknown })._nativeHandle;
+    }
+    return stored;
+  }
+  if (isPlainObject(value)) {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value)) {
+      out[k] = decodeCallbackResult(v, depth + 1);
+    }
+    return out;
+  }
+  return value;
+}
+
 function buildCallbackProxy(cb: WireCallback, ctx: DecodeContext): unknown {
   const { __bridge_callback: cbId, __methods: methods } = cb;
 
@@ -213,10 +255,12 @@ function buildCallbackProxy(cb: WireCallback, ctx: DecodeContext): unknown {
 
       ctx.sendFrame(frame);
       // The browser's callback result may itself contain WireHandles
-      // (e.g. a session store returning a SessionRecord token) — decode
-      // them back into registry values before handing them to native.
+      // (e.g. getIdentityKeyPair → [privateKey._nativeHandle, ...], or a
+      // store returning a SessionRecord token). In real libsignal these
+      // results are RAW externals, not Wrapper<T> objects — so resolve
+      // handles to the bare external, unlike function-argument decoding.
       const raw = await resultPromise;
-      return decodeArg(raw, ctx);
+      return decodeCallbackResult(raw);
     };
   }
   return proxy;
