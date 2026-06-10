@@ -177,6 +177,14 @@ aliasEntries['electron'] = shim('electron.web.ts');
 // node-fetch → node-fetch shim
 aliasEntries['node-fetch'] = shim('node-fetch.web.ts');
 
+// Force a single, modern `buffer` (6.0.3). A transitive dep pulls in
+// buffer@5.2.1, whose Buffer lacks readBigUint64BE/readBigInt64BE — used by
+// libsignal's byte helpers (device createdAt, feature-flag bucketing).
+aliasEntries['buffer'] = join(
+  ROOT,
+  'node_modules/.pnpm/buffer@6.0.3/node_modules/buffer/index.js'
+);
+
 // fs-extra / graceful-fs → browser fs-extra shim (graceful-fs would try to
 // monkey-patch the frozen fs shim namespace at import time)
 aliasEntries['fs-extra'] = shim('fs-extra.web.ts');

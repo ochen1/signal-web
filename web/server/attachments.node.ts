@@ -62,12 +62,33 @@ import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { join, normalize } from 'node:path';
 import { PassThrough } from 'node:stream';
+import { LRUCache } from 'lru-cache';
 
 import {
   decryptAttachmentV2ToSink,
   type DecryptAttachmentToSinkOptionsType,
 } from '../../ts/AttachmentCrypto.node.ts';
 import { isPathInside } from '../../ts/util/isPathInside.node.ts';
+
+/**
+ * Decrypted-plaintext cache. A `<video>` element seeks by issuing many small
+ * byte-range requests; without this each one would re-decrypt the entire file
+ * (a 40 MB clip = a 40 MB AES pass per chunk), stalling playback. A given
+ * (path, key, size) always decrypts to identical bytes, so caching by that key
+ * is safe. Bounded by total bytes so memory stays in check.
+ */
+const DECRYPT_CACHE_MAX_BYTES = 384 * 1024 * 1024;
+const decryptCache = new LRUCache<string, Buffer>({
+  maxSize: DECRYPT_CACHE_MAX_BYTES,
+  sizeCalculation: buf => Math.max(1, buf.length),
+  ttl: 10 * 60 * 1000,
+  // Don't cache anything larger than half the budget (huge single files would
+  // thrash the cache); those fall back to decrypt-per-request.
+  maxEntrySize: DECRYPT_CACHE_MAX_BYTES / 2,
+});
+
+/** Pending decryptions, so concurrent range requests share one decrypt. */
+const inFlight = new Map<string, Promise<Buffer>>();
 
 // ---- disposition → relative dir ---------------------------------------------
 
@@ -339,23 +360,33 @@ export async function handleAttachmentRequest(
       return;
     }
 
-    let buffer: Buffer;
-    try {
-      buffer = await decryptToBuffer({
-        ciphertextPath: filePath,
-        idForLogging: 'web/attachment',
-        keysBase64,
-        size,
-        type: 'local',
-      });
-    } catch (error) {
-      console.error(
-        '[attachment] decrypt failed for',
-        url.pathname,
-        error instanceof Error ? error.message : error
-      );
-      sendError(res, 500, 'Decrypt failure');
-      return;
+    const cacheKey = `${filePath}|${keysBase64}|${size}`;
+    let buffer = decryptCache.get(cacheKey);
+    if (buffer == null) {
+      try {
+        let pending = inFlight.get(cacheKey);
+        if (pending == null) {
+          pending = decryptToBuffer({
+            ciphertextPath: filePath,
+            idForLogging: 'web/attachment',
+            keysBase64,
+            size,
+            type: 'local',
+          });
+          inFlight.set(cacheKey, pending);
+          pending.finally(() => inFlight.delete(cacheKey));
+        }
+        buffer = await pending;
+        decryptCache.set(cacheKey, buffer);
+      } catch (error) {
+        console.error(
+          '[attachment] decrypt failed for',
+          url.pathname,
+          error instanceof Error ? error.message : error
+        );
+        sendError(res, 500, 'Decrypt failure');
+        return;
+      }
     }
 
     serveBuffer(req, res, buffer, contentType);
