@@ -2,56 +2,26 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 /**
- * Browser shim for node:stream/promises. Its named `pipeline` / `finished`
- * are the PROMISE forms — distinct from node:stream, whose same-named
- * exports are callback-style. Signal's backup import does
- * `import { pipeline } from 'node:stream/promises'` and awaits it.
+ * Browser shim for node:stream/promises.
+ *
+ * Uses readable-stream's REAL promise-based pipeline/finished — not a
+ * hand-rolled wrapper around the callback pipeline. The callback form
+ * treats its last argument as the completion callback, so a trailing
+ * options object (e.g. `pipeline(a, b, c, { signal })`, which Signal's
+ * backup import uses) would be misread as a pipeline stage — surfacing as
+ * "pipeline … Received an instance of Object".
  */
 
-import {
-  pipeline as _pipeline,
-  finished as _finished,
-} from 'readable-stream';
+import rs from 'readable-stream';
 
-export function pipeline(...args: Array<unknown>): Promise<void> {
-  return new Promise((resolve, reject) => {
-    (_pipeline as (...a: Array<unknown>) => unknown)(
-      ...args,
-      (err: Error | null) => {
-        if (err) {
-          reject(err);
-        } else {
-          resolve();
-        }
-      }
-    );
-  });
-}
+const promises = (rs as unknown as {
+  promises: {
+    pipeline: (...args: Array<unknown>) => Promise<void>;
+    finished: (...args: Array<unknown>) => Promise<void>;
+  };
+}).promises;
 
-export function finished(stream: unknown, options?: unknown): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const done = (err: Error | null) => {
-      if (err) {
-        reject(err);
-      } else {
-        resolve();
-      }
-    };
-    if (options == null) {
-      (_finished as (s: unknown, cb: (e: Error | null) => void) => void)(
-        stream,
-        done
-      );
-    } else {
-      (
-        _finished as (
-          s: unknown,
-          o: unknown,
-          cb: (e: Error | null) => void
-        ) => void
-      )(stream, options, done);
-    }
-  });
-}
+export const pipeline = promises.pipeline;
+export const finished = promises.finished;
 
 export default { pipeline, finished };
