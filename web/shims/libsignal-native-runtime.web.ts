@@ -97,13 +97,11 @@ export function prepareOutgoing(
   if (Array.isArray(value)) {
     return value.map(item => prepareOutgoing(item, options));
   }
-  if (isPlainObject(value)) {
-    const out: Record<string, unknown> = {};
-    for (const [key, item] of Object.entries(value)) {
-      out[key] = prepareOutgoing(item, options);
-    }
-    return out;
-  }
+  // A callback object (protocol store) — including a PLAIN object literal
+  // with method properties, which is exactly how libsignal's
+  // bridgeSessionStore/bridgeIdentityKeyStore wrappers are shaped. This
+  // must be checked before the plain-object recursion, or we'd descend
+  // into the methods and reject them as "bare function" arguments.
   if (hasMethods(value)) {
     if (!options.allowCallbacks) {
       throw new TypeError(
@@ -111,6 +109,13 @@ export function prepareOutgoing(
       );
     }
     return bridge.registerCallback(value as Record<string, unknown>);
+  }
+  if (isPlainObject(value)) {
+    const out: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value)) {
+      out[key] = prepareOutgoing(item, options);
+    }
+    return out;
   }
   throw new TypeError(
     `libsignal bridge: cannot send ${value.constructor?.name ?? 'object'} in ${
