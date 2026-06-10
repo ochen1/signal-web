@@ -79,7 +79,8 @@ export type BridgeFrame =
   | CallbackRequestFrame
   | CallbackResponseFrame
   | PushFrame
-  | ReleaseFrame;
+  | ReleaseFrame
+  | ServerHelloFrame;
 
 export type WireError = {
   name: string;
@@ -164,8 +165,21 @@ export function fromWireError(wire: WireError): Error {
   return error;
 }
 
+/**
+ * Identifies a single bridge-server process lifetime. The browser captures
+ * it at boot; if the server restarts, its native handle registry resets and
+ * the browser's handles go stale — the WS reports the new id, and the
+ * browser reloads once to rebuild against the fresh server. A fresh load
+ * always matches, so this can't loop.
+ */
+export type ServerHelloFrame = {
+  t: 'hello';
+  serverSessionId: string;
+};
+
 /** Boot payload served at /api/boot; answers all sendSync channels. */
 export type BootPayload = {
+  serverSessionId: string;
   // sendSync channel name → return value
   sync: {
     'get-config': unknown; // RendererConfigType

@@ -16,6 +16,7 @@ import { join, extname, resolve } from 'node:path';
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { mkdirSync } from 'node:fs';
 import os from 'node:os';
+import { randomUUID } from 'node:crypto';
 import { encode as msgpackEncode, decode as msgpackDecode } from '@msgpack/msgpack';
 import { WebSocketServer } from 'ws';
 import type WebSocket from 'ws';
@@ -45,6 +46,9 @@ const DATA_DIR = process.env.SIGNAL_WEB_DATA ?? join(os.homedir(), '.signal-web'
 const SIGNAL_ENV = process.env.SIGNAL_ENV ?? 'production';
 const LOCALE_HINT = process.env.SIGNAL_WEB_LOCALE ?? 'en';
 const REPO_ROOT = join(__dirname, '..', '..');
+// Identifies this server process; the native handle registry is reset on
+// restart, so the browser reloads when it sees a new id (see protocol).
+const SERVER_SESSION_ID = randomUUID();
 const PKG_VERSION = (() => {
   try {
     return (JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf-8')) as { version: string }).version;
@@ -155,15 +159,20 @@ function serveStaticFile(urlPath: string, res: http.ServerResponse): boolean {
 let _bootPayload: ReturnType<typeof buildBootPayload> | null = null;
 let _nativeManifest: Record<string, 'sync' | 'async'> = {};
 
-function getBootPayload(): ReturnType<typeof buildBootPayload> {
-  if (_bootPayload) return _bootPayload;
-  _bootPayload = buildBootPayload({
-    env: SIGNAL_ENV,
-    dataDir: DATA_DIR,
-    localeHint: LOCALE_HINT,
-    nativeManifest: _nativeManifest,
-  });
-  return _bootPayload;
+function getBootPayload(): ReturnType<typeof buildBootPayload> & {
+  serverSessionId: string;
+} {
+  if (_bootPayload == null) {
+    _bootPayload = buildBootPayload({
+      env: SIGNAL_ENV,
+      dataDir: DATA_DIR,
+      localeHint: LOCALE_HINT,
+      nativeManifest: _nativeManifest,
+    });
+  }
+  return { ...(_bootPayload as object), serverSessionId: SERVER_SESSION_ID } as ReturnType<
+    typeof buildBootPayload
+  > & { serverSessionId: string };
 }
 
 // ---- body reading ------------------------------------------------------------
@@ -397,6 +406,14 @@ export async function startServer(): Promise<http.Server> {
       pendingCallbacks: new Map(),
     };
     registerSession(ws);
+    // Announce this server's session id first so the browser can detect a
+    // restart (stale native handles) and reload before issuing native calls.
+    ws.send(
+      msgpackEncode(
+        { t: 'hello', serverSessionId: SERVER_SESSION_ID },
+        { ignoreUndefined: true, useBigInt64: true }
+      )
+    );
     sendInitialPushes(ws);
 
     ws.on('message', (data) => {

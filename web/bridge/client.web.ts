@@ -155,6 +155,9 @@ export class BridgeClient {
         }
         break;
       }
+      case 'hello':
+        this.#onServerHello(frame.serverSessionId);
+        break;
       case 'cbreq':
         void this.#onCallbackRequest(frame);
         break;
@@ -175,6 +178,35 @@ export class BridgeClient {
       default:
         // req/cbres/release are client→server only
         break;
+    }
+  }
+
+  #reloadedForSession = false;
+
+  /**
+   * The server announces its session id on every (re)connect. If it differs
+   * from the one this page booted with, the server restarted and its native
+   * handle registry reset — our handles are stale. Reload once to rebuild
+   * against the fresh server. A fresh page boots with the current id, so the
+   * ids match and this never loops.
+   */
+  #onServerHello(serverSessionId: string): void {
+    const booted = (globalThis as Record<string, unknown>)[
+      '__SIGNAL_WEB_BOOT__'
+    ] as { serverSessionId?: string } | undefined;
+    const bootedId = booted?.serverSessionId;
+    if (
+      bootedId != null &&
+      serverSessionId !== bootedId &&
+      !this.#reloadedForSession &&
+      typeof window !== 'undefined'
+    ) {
+      this.#reloadedForSession = true;
+      // eslint-disable-next-line no-console
+      console.warn(
+        'bridge: server restarted (session id changed) — reloading to rebuild native handles'
+      );
+      window.location.reload();
     }
   }
 
