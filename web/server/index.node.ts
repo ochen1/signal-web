@@ -344,6 +344,11 @@ async function handleHttpRequest(
     (req.method === 'GET' || req.method === 'HEAD') &&
     pathname.startsWith('/api/attachment/')
   ) {
+    if (process.env.SIGNAL_WEB_TRACE != null) {
+      res.on('finish', () =>
+        console.log(`[attachment] ${req.method} ${pathname} -> ${res.statusCode}`)
+      );
+    }
     await handleAttachmentRequest(req, res, url);
     return;
   }
