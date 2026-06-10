@@ -29,6 +29,7 @@ import {
   rm,
   readFile,
   writeFile,
+  truncate,
 } from 'node:fs/promises';
 import { dirname, join, resolve, sep } from 'node:path';
 import type { ReadStream, WriteStream } from 'node:fs';
@@ -184,6 +185,9 @@ export async function handleFsCall(
       return undefined;
     case 'rename':
       await rename(safePath(args[0]), safePath(args[1]));
+      return undefined;
+    case 'truncate':
+      await truncate(safePath(args[0]), Number(args[1] ?? 0));
       return undefined;
     case 'readFile':
       return new Uint8Array(await readFile(safePath(args[0])));

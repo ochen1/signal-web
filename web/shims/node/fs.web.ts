@@ -111,7 +111,6 @@ export const copyFile = stub('copyFile');
 export const appendFile = stub('appendFile');
 export const chmod = stub('chmod');
 export const rmdir = stub('rmdir');
-export const open = stub('open');
 export const close = stub('close');
 export const read = stub('read');
 export const write = stub('write');
@@ -248,6 +247,71 @@ export function createWriteStream(
   return new BridgeWriteStream(path, options);
 }
 
+/**
+ * FileHandle backed by the bridge. Signal's attachment download opens a file
+ * (`fs.promises.open(path, 'w'|'r')`) then uses `.createWriteStream()` /
+ * `.createReadStream()`. The bridge streams own their own server-side file
+ * handles, so this wrapper is mostly a path+flags carrier.
+ */
+class BridgeFileHandle {
+  #path: string;
+  #flags: string;
+  constructor(path: string, flags: string) {
+    this.#path = path;
+    this.#flags = flags;
+  }
+
+  createWriteStream(options?: { start?: number }): Writable {
+    // 'a' appends, anything else truncates ('w').
+    const flags = this.#flags.includes('a') ? 'a' : 'w';
+    return new BridgeWriteStream(this.#path, { flags, start: options?.start });
+  }
+
+  createReadStream(options?: { start?: number; end?: number }): Readable {
+    return new BridgeReadStream(this.#path, options);
+  }
+
+  async stat(): Promise<ReturnType<typeof makeStat>> {
+    return makeStat((await fs('stat', [this.#path])) as StatResult);
+  }
+
+  async truncate(len = 0): Promise<void> {
+    await fs('truncate', [this.#path, len]);
+  }
+
+  async readFile(): Promise<Uint8Array> {
+    return fs('readFile', [this.#path]) as Promise<Uint8Array>;
+  }
+
+  async writeFile(data: Uint8Array | string): Promise<void> {
+    await fs('writeFile', [this.#path, data]);
+  }
+
+  async sync(): Promise<void> {
+    // Bridge writes are flushed on closeWrite; nothing to do here.
+  }
+
+  async close(): Promise<void> {
+    // The read/write streams close their own server handles on end/destroy.
+  }
+
+  get fd(): number {
+    return -1;
+  }
+}
+
+export async function open(
+  path: string,
+  flags: string | number = 'r'
+): Promise<BridgeFileHandle> {
+  const f = typeof flags === 'string' ? flags : 'r';
+  if (f.includes('w') || f.includes('a') || f.includes('+')) {
+    // Ensure the parent dir + file exist, matching node's create-on-open.
+    await fs('ensureFile', [path]);
+  }
+  return new BridgeFileHandle(path, f);
+}
+
 export const constants = {
   F_OK: 0,
   R_OK: 4,
@@ -303,7 +367,7 @@ export const promises = {
   async rm(path: string): Promise<void> {
     await fs('rm', [path]);
   },
-  open: stub('promises.open'),
+  open,
   async access(path: string): Promise<void> {
     const result = (await fs('stat', [path])) as StatResult;
     if (result == null) {
